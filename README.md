@@ -6,15 +6,15 @@ into a rendered preview — no editor, no browser extension, no Electron. Built
 with Tauri (Rust + WebView2), so the install is a few megabytes instead of
 several hundred.
 
-[![Download](https://img.shields.io/github/v/release/YOUR-USERNAME/md-viewer?label=download&style=for-the-badge)](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)
+[![Download](https://img.shields.io/github/v/release/nahid619/md-viewer?label=download&style=for-the-badge)](https://github.com/nahid619/md-viewer/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/nahid619/md-viewer/releases/latest)
 
 ---
 
 ## ⬇️ Download
 
-**[Download the latest installer for Windows →](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)**
+**[Download the latest installer for Windows →](https://github.com/nahid619/md-viewer/releases/latest)**
 
 Grab `MD-Viewer_0.3.0_x64-setup.exe` from the Releases page and run it. It
 installs for your user account only, so there is no admin prompt, and it
@@ -76,7 +76,7 @@ each release.
 
 ## Building from source
 
-Most people should just [download the installer](https://github.com/YOUR-USERNAME/md-viewer/releases/latest).
+Most people should just [download the installer](https://github.com/nahid619/md-viewer/releases/latest).
 Read on only if you want to build it yourself.
 
 ### One-time setup (Windows)
@@ -274,7 +274,7 @@ MD Viewer is free and open source. If it saved you some time:
 
 - ⭐ **Star this repository** — it's the single most useful thing you can do,
   and it's what makes the project findable for the next person
-- 🐛 [Open an issue](https://github.com/YOUR-USERNAME/md-viewer/issues) for bugs
+- 🐛 [Open an issue](https://github.com/nahid619/md-viewer/issues) for bugs
   or feature ideas
 - 🔗 Share it with someone who keeps opening `.md` files in Notepad
 
