@@ -1,0 +1,83 @@
+# ---------------------------------------------------------------------------
+# MD Viewer — .gitignore
+# Place this file at the REPO ROOT (same folder as package.json).
+# ---------------------------------------------------------------------------
+
+# --- Node -----------------------------------------------------------------
+node_modules/
+.npm/
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+
+# package-lock.json is intentionally NOT ignored — commit it.
+
+# --- Vite build output ----------------------------------------------------
+dist/
+dist-ssr/
+.vite/
+*.local
+
+# --- Rust / Tauri ---------------------------------------------------------
+# The entire Rust build tree. This is the big one: several GB after a
+# release build, and 100% regenerable from source.
+src-tauri/target/
+target/
+
+# Tauri writes a generated schema/permission file here on build.
+src-tauri/gen/
+
+# Cargo.lock is intentionally NOT ignored. md-viewer is a binary crate, and
+# Cargo's own guidance is to commit the lockfile for binaries so that every
+# clone builds the exact same dependency versions.
+
+# --- Generated / local diagnostics ---------------------------------------
+doctor-report.txt
+*.log
+
+# --- Signing keys & secrets (never commit these) -------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+.tauri/
+~/.tauri/
+
+# --- Editors & IDEs -------------------------------------------------------
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*.iml
+
+# --- Windows shell junk ---------------------------------------------------
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+*.stackdump
+
+# --- macOS / Linux junk (harmless to include) -----------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+*~
+
+# --- Build artifacts you may have lying around ---------------------------
+# Don't commit the installer to git — attach it to a GitHub Release instead.
+*.exe
+*.msi
+*.nsis
+*.zip
+*.7z
+*.tar.gz

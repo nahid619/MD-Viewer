@@ -1,0 +1,29 @@
+[package]
+name = "md-viewer"
+version = "0.3.0"
+description = "Lightweight tabbed Markdown viewer"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+# Event-driven file watching. Replaces the frontend's 1.8s IPC poll: zero CPU
+# wakeups while a document just sits there being read.
+notify = "6"
+
+[[bin]]
+name = "md-viewer"
+path = "src/main.rs"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

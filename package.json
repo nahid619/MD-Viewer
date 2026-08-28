@@ -1,0 +1,31 @@
+{
+  "name": "md-viewer",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "vite",
+    "build": "vite build",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "test": "node tests/render.test.mjs",
+    "test:boot": "node tests/boot.test.mjs",
+    "test:all": "npm run test && npm run build && npm run test:boot",
+    "bench": "node tests/bench.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.1.1",
+    "@tauri-apps/plugin-dialog": "^2.0.3",
+    "@tauri-apps/plugin-opener": "^2.5.4",
+    "highlight.js": "^11.12.0",
+    "highlightjs-apex": "^1.66.0",
+    "markdown-it": "^14.3.0",
+    "markdown-it-task-lists": "^2.1.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "jsdom": "^25.0.1",
+    "vite": "^8.2.2"
+  }
+}

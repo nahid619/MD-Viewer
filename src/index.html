@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MD Viewer</title>
+  <!-- Loaded here rather than imported from main.js: if the script ever throws,
+       the window should still look like an application, not raw HTML. -->
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header id="titlebar">
+    <button id="outline-toggle" class="icon-btn" type="button" aria-pressed="true"
+            title="Outline (Ctrl+B)" aria-label="Toggle outline">
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+        <path d="M2.5 4h3M2.5 8h3M2.5 12h3M8 4h5.5M8 8h5.5M8 12h5.5"
+              stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+    </button>
+
+    <div id="tabbar" role="tablist" aria-label="Open files"></div>
+
+    <div class="titlebar-actions">
+      <button id="find-btn" class="icon-btn" type="button" title="Find in document (Ctrl+F)" aria-label="Find in document">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M10.2 10.2L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button id="width-btn" class="icon-btn" type="button" title="Content width (Ctrl+Shift+W)" aria-label="Content width">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <path d="M1.6 3.4v9.2M14.4 3.4v9.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M4.4 8h7.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <path d="M6.2 5.9L4.1 8l2.1 2.1M9.8 5.9L11.9 8l-2.1 2.1"
+                fill="none" stroke="currentColor" stroke-width="1.4"
+                stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+      <button id="theme-btn" class="icon-btn" type="button" title="Theme" aria-label="Theme">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <circle cx="8" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M8 1v1.6M8 13.4V15M15 8h-1.6M2.6 8H1M12.9 3.1l-1.1 1.1M4.2 11.8l-1.1 1.1M12.9 12.9l-1.1-1.1M4.2 4.2L3.1 3.1"
+                stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button id="open-btn" class="icon-btn" type="button" title="Open file (Ctrl+O)" aria-label="Open file">
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+          <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="progress-track"><div id="progress-bar"></div></div>
+
+  <main id="workspace">
+    <aside id="outline" hidden aria-label="Document outline">
+      <p class="outline-head">Outline</p>
+      <nav id="outline-list"></nav>
+    </aside>
+
+    <section id="content">
+      <div id="empty-state">
+        <svg viewBox="0 0 64 64" width="60" height="60" class="empty-mark" aria-hidden="true">
+          <rect x="12" y="7" width="34" height="50" rx="4" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M46 7v13h13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M46 20L59 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M20 30h18M20 37h18M20 44h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <h1>Nothing open yet</h1>
+        <p>Drop a markdown file onto this window, or pick one from your disk.</p>
+        <button id="open-btn-empty" class="cta" type="button">Open a file</button>
+        <p class="hint"><kbd>Ctrl</kbd><kbd>O</kbd> opens the file picker at any time</p>
+      </div>
+
+      <div id="panes" hidden></div>
+
+      <div id="find-bar" hidden role="search">
+        <svg viewBox="0 0 16 16" width="13" height="13" class="find-icon" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M10.2 10.2L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+        <input id="find-input" type="text" placeholder="Find in document" aria-label="Find in document"
+               autocomplete="off" spellcheck="false" />
+        <button id="find-case" class="find-btn find-toggle" type="button" aria-pressed="false"
+                title="Match case (Alt+C)" aria-label="Match case">Aa</button>
+        <button id="find-word" class="find-btn find-toggle" type="button" aria-pressed="false"
+                title="Whole word (Alt+W)" aria-label="Whole word">ab</button>
+        <span id="find-count" aria-live="polite"></span>
+        <button id="find-prev" class="find-btn" type="button" title="Previous (Shift+Enter)" aria-label="Previous match">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button id="find-next" class="find-btn" type="button" title="Next (Enter)" aria-label="Next match">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button id="find-close" class="find-btn" type="button" title="Close (Esc)" aria-label="Close find">
+          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <footer id="statusbar">
+    <button id="status-path" type="button"></button>
+    <span id="status-meta"></span>
+  </footer>
+
+  <!-- Only used in browser preview (`npm run dev` without Tauri); the desktop
+       build goes through the native file dialog instead. -->
+  <input id="file-fallback" type="file" multiple hidden
+         accept=".md,.markdown,.mdown,.mkd,text/markdown" />
+
+  <div id="drop-overlay" aria-hidden="true"><div class="drop-card">Drop to open</div></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,1278 @@
+/* ==========================================================================
+   MD Viewer — visual system
+
+   Two complete themes driven off [data-theme] on <html>. Everything that
+   carries colour is a token; nothing hardcodes a hex outside this block, so
+   contrast (the original brief's whole point: no washed-out grey-on-grey)
+   can be tuned in one place.
+   ========================================================================== */
+
+:root {
+  --font-ui: "Segoe UI Variable Small", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+
+  --titlebar-h: 40px;
+  --status-h: 26px;
+  --outline-w: 232px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+  --fast: 120ms;
+  --zoom: 1;
+
+  /* Content width. `full` is the default: the text tracks the window the way a
+     code editor does, which is what wide ASCII diagrams and tables need. The
+     other two cap the line length for long-form prose. Set by main.js via
+     html[data-width].
+
+     Every mode is clamped by 100%. `full` used to be `none`, which meant
+     .md-body had no upper bound of its own and inherited whatever width the
+     layout chain above it happened to resolve to. When that chain went wide,
+     prose ran straight off the right edge and was clipped at the pane's padding
+     box with no margin — the bug in the screenshots. min(x, 100%) makes the
+     text box's ceiling a property of the text box, not of its ancestors. */
+  --measure: 100%;
+  --pane-pad-x: clamp(20px, 2.4vw, 48px);
+}
+
+html[data-width="reading"] {
+  --measure: min(78ch, 100%);
+}
+
+html[data-width="wide"] {
+  --measure: min(118ch, 100%);
+}
+
+html[data-width="full"] {
+  --measure: 100%;
+}
+
+html[data-theme="dark"] {
+  --bg: #0f1216;
+  --surface: #151a20;
+  --surface-2: #1b2129;
+  --surface-3: #222a33;
+  --border: #262e38;
+  --border-strong: #35404c;
+
+  --text: #dee4ec;
+  --text-strong: #ffffff;
+  --text-muted: #96a1b0;
+  --text-faint: #6b7684;
+
+  --accent: #56a8ff;
+  --accent-strong: #7dbdff;
+  --accent-wash: rgba(86, 168, 255, 0.14);
+  --accent-ink: #06203c;
+
+  --code-bg: #0b0e12;
+  --code-head: #141920;
+  --inline-code: #e8a97e;
+  --inline-code-bg: rgba(160, 175, 195, 0.14);
+
+  --mark: #f5c451;
+  --mark-ink: #241a00;
+  --mark-active: #ff9f43;
+
+  --ok: #6fcf8b;
+  --warn: #e8b339;
+  --danger: #ff7b72;
+  --info: #56a8ff;
+  --note: #a78bfa;
+
+  --scrollbar: #38424e;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --bg: #ffffff;
+  --surface: #f4f6f8;
+  --surface-2: #eaeef2;
+  --surface-3: #dfe5eb;
+  --border: #dde3e9;
+  --border-strong: #c3ccd6;
+
+  --text: #23292f;
+  --text-strong: #0b0f14;
+  --text-muted: #5b6672;
+  --text-faint: #7b8794;
+
+  --accent: #0b6bcb;
+  --accent-strong: #0a5aab;
+  --accent-wash: rgba(11, 107, 203, 0.1);
+  --accent-ink: #ffffff;
+
+  --code-bg: #f7f9fb;
+  --code-head: #eef2f6;
+  --inline-code: #ad3e1e;
+  --inline-code-bg: rgba(70, 90, 110, 0.09);
+
+  --mark: #ffe27a;
+  --mark-ink: #3a2c00;
+  --mark-active: #ffb84d;
+
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --danger: #c0392b;
+  --info: #0b6bcb;
+  --note: #6d47c9;
+
+  --scrollbar: #c3ccd6;
+  --shadow: 0 12px 32px rgba(15, 30, 50, 0.14);
+
+  color-scheme: light;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  /* `clip`, not `hidden`. An overflow:hidden box is still a scroll container —
+     it just has no visible scrollbar — so focus(), scrollIntoView() and script
+     can all scroll it. That is precisely how the whole app ended up dragged
+     sideways when Ctrl+F focused the find input. `clip` creates no scroll
+     container at all, so the shell physically cannot move. */
+  overflow: clip;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  display: grid;
+  grid-template-rows: var(--titlebar-h) 2px 1fr var(--status-h);
+  /* The implicit `auto` column this used to get was sized from its items'
+     intrinsic widths. Grid items also default to `min-width: auto`, so nothing
+     in the shell could shrink below its own min-content size. A single long
+     code line or a nowrap table header was therefore able to widen the whole
+     window's layout — invisibly, because the root clips its overflow. The app
+     still scrolled, though: focusing the find input dragged the entire shell
+     sideways, which is what "Ctrl+F broke it" actually was.
+     minmax(0, 1fr) pins the column to the viewport. */
+  grid-template-columns: minmax(0, 1fr);
+  overflow: clip;
+}
+
+/* Grid items opt out of their automatic minimum size, one level down. */
+#titlebar,
+#progress-track,
+#workspace,
+#statusbar {
+  min-width: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-xs);
+}
+
+::selection {
+  background: var(--accent-wash);
+  color: var(--text-strong);
+}
+
+/* ------------------------------------------------------------- title bar */
+
+#titlebar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 4px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  flex: 0 0 32px;
+  margin: 4px 0;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.icon-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-strong);
+}
+
+#outline-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.titlebar-actions {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+}
+
+#theme-btn[data-mode="light"] svg circle {
+  fill: currentColor;
+}
+
+#theme-btn[data-mode="system"] {
+  opacity: 0.75;
+}
+
+/* ------------------------------------------------------------------ tabs */
+
+#tabbar {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: stretch;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#tabbar::-webkit-scrollbar {
+  height: 0;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 92px;
+  max-width: 210px;
+  margin: 4px 1px;
+  padding: 0 4px 0 11px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: default;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.tab:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tab.active {
+  background: var(--surface-3);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.tab-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-close {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  border-radius: var(--radius-xs);
+  color: inherit;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.tab:hover .tab-close,
+.tab.active .tab-close,
+.tab-close:focus-visible {
+  opacity: 0.65;
+}
+
+.tab-close:hover {
+  background: var(--danger);
+  color: #fff;
+  opacity: 1;
+}
+
+/* ------------------------------------------------------- reading progress */
+
+#progress-track {
+  background: transparent;
+  overflow: hidden;
+}
+
+#progress-bar {
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 90ms linear;
+}
+
+/* ------------------------------------------------------------- workspace */
+
+#workspace {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* --------------------------------------------------------- outline panel */
+
+#outline {
+  display: flex;
+  flex-direction: column;
+  width: var(--outline-w);
+  flex: 0 0 var(--outline-w);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+}
+
+#outline[hidden] {
+  display: none;
+}
+
+.outline-head {
+  margin: 0;
+  padding: 13px 16px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+#outline-list {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 10px 16px 16px;
+}
+
+/* The rail: one continuous hairline the whole outline hangs off, so the
+   document's shape — and where you are in it — is legible at a glance. */
+#outline-list::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 4px;
+  bottom: 16px;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.outline-item {
+  position: relative;
+  display: block;
+  padding: 4.5px 8px 4.5px 14px;
+  margin-left: calc(var(--depth, 0) * 12px);
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+.outline-item:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.outline-item.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.outline-item.active::before {
+  content: "";
+  position: absolute;
+  left: calc(-1px - var(--depth, 0) * 12px);
+  top: 50%;
+  width: 3px;
+  height: 15px;
+  margin-top: -7.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.outline-empty {
+  margin: 6px 0 0 4px;
+  color: var(--text-faint);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------- content */
+
+#content {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* #find-bar is positioned against this box. If this box is ever wider than
+     the window, `right: 22px` lands off-screen — which is exactly what the
+     third screenshot showed. */
+  overflow: hidden;
+}
+
+#panes {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+#panes[hidden] {
+  display: none;
+}
+
+.pane {
+  display: none;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* The hard stop. Inline-size containment means the pane's width is decided by
+     its parent and can never be pushed out by a long code line, a wide table or
+     an unbreakable API name. Everything above this rule is belt; this is
+     braces. */
+  contain: inline-size;
+  /* Reserve the scrollbar's width whether or not it's showing, so the right
+     margin is constant and text never sits underneath the thumb. */
+  scrollbar-gutter: stable;
+  /* Nothing should scroll this pane sideways. If something ever does, don't
+     let it chain out to the window. */
+  overscroll-behavior-x: contain;
+  padding: 36px var(--pane-pad-x) 96px;
+}
+
+.pane.active {
+  display: block;
+  animation: rise 180ms var(--ease);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.pane::-webkit-scrollbar,
+#outline-list::-webkit-scrollbar {
+  width: 11px;
+}
+
+.pane::-webkit-scrollbar-thumb,
+#outline-list::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+
+.pane::-webkit-scrollbar-thumb:hover,
+#outline-list::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+  background-clip: content-box;
+}
+
+/* ------------------------------------------------------------ empty state */
+
+#empty-state {
+  display: none;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px 40px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+#empty-state.visible {
+  display: flex;
+}
+
+.empty-mark {
+  color: var(--border-strong);
+  margin-bottom: 22px;
+}
+
+#empty-state h1 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+#empty-state p {
+  max-width: 330px;
+  margin: 0 0 22px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.cta {
+  padding: 9px 22px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+
+.cta:hover {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+}
+
+.cta:active {
+  transform: translateY(0);
+}
+
+#empty-state .hint {
+  margin: 26px 0 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+kbd {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 1.5px 6px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ---------------------------------------------------------------- find bar */
+
+#find-bar {
+  position: absolute;
+  top: 14px;
+  right: 22px;
+  /* Never wider than the space available, so a narrow window shrinks the input
+     instead of pushing the buttons past the edge. */
+  max-width: calc(100% - 44px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 6px 8px 6px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: rise 140ms var(--ease);
+}
+
+#find-bar[hidden] {
+  display: none;
+}
+
+.find-icon {
+  color: var(--text-faint);
+}
+
+#find-input {
+  width: 190px;
+  flex: 1 1 90px;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+#find-input::placeholder {
+  color: var(--text-faint);
+}
+
+#find-count {
+  flex: 0 0 auto;
+  min-width: 62px;
+  text-align: right;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+/* Shown when the match cap kicked in — the count is still exact, but only the
+   first MARK_LIMIT hits are highlighted and steppable. */
+#find-bar.truncated #find-count {
+  color: var(--warn);
+}
+
+#find-bar.no-results #find-input {
+  color: var(--danger);
+}
+
+.find-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.find-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-strong);
+}
+
+.find-toggle {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.find-toggle[aria-pressed="true"] {
+  background: var(--accent-wash);
+  color: var(--text-strong);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* Whole-word borrows VS Code's convention: the glyph is underlined rather
+   than boxed, so the two toggles stay distinguishable at 22px. */
+#find-word {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+mark.find-hit {
+  background: var(--mark);
+  color: var(--mark-ink);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+mark.find-hit-active {
+  background: var(--mark-active);
+  box-shadow: 0 0 0 2px var(--mark-active);
+}
+
+/* -------------------------------------------------------------- status bar */
+
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+#status-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-size: inherit;
+  border-radius: var(--radius-xs);
+  padding: 2px 4px;
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+
+#status-path:hover:not(:empty) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+#status-meta {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------- drop overlay/toast */
+
+#drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast) var(--ease);
+}
+
+#drop-overlay.visible {
+  opacity: 1;
+}
+
+.drop-card {
+  padding: 26px 44px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 46px;
+  z-index: 30;
+  transform: translate(-50%, 10px);
+  padding: 8px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+}
+
+#toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ==========================================================================
+   Rendered markdown
+   ========================================================================== */
+
+.md-body {
+  max-width: var(--measure);
+  margin: 0 auto;
+  font-family: var(--font-text);
+  font-size: calc(15.5px * var(--zoom));
+  line-height: 1.68;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+
+/* `overflow-wrap: break-word` breaks a long word visually but — per spec —
+   does *not* reduce the element's min-content width, so it can't stop a long
+   token from widening the layout. `anywhere` does both. Applied only where
+   unbreakable tokens actually occur (API names, URLs, table cells) so ordinary
+   prose keeps normal word-level wrapping. */
+.md-body a,
+.md-body code,
+.md-body th,
+.md-body td,
+.md-body li,
+.md-body p {
+  overflow-wrap: anywhere;
+}
+
+/* Nothing inside the document may exceed the text column. Wide code and wide
+   tables scroll inside their own box; that's intentional and matches VS Code. */
+.md-body > *,
+.md-body pre,
+.md-body .table-wrap,
+.md-body .code-block {
+  max-width: 100%;
+}
+
+.md-body > :first-child {
+  margin-top: 0;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4,
+.md-body h5,
+.md-body h6 {
+  position: relative;
+  margin: 1.9em 0 0.7em;
+  color: var(--text-strong);
+  font-weight: 650;
+  line-height: 1.28;
+  letter-spacing: -0.011em;
+  scroll-margin-top: 24px;
+}
+
+.md-body h1 {
+  font-size: 1.95em;
+  letter-spacing: -0.02em;
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-body h2 {
+  font-size: 1.46em;
+  padding-bottom: 0.26em;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-body h3 { font-size: 1.22em; }
+.md-body h4 { font-size: 1.06em; }
+.md-body h5 { font-size: 0.96em; }
+.md-body h6 { font-size: 0.88em; color: var(--text-muted); }
+
+.heading-anchor {
+  position: absolute;
+  left: -0.85em;
+  top: 0;
+  padding-right: 0.2em;
+  color: var(--text-faint);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease);
+}
+
+.md-body h1:hover .heading-anchor,
+.md-body h2:hover .heading-anchor,
+.md-body h3:hover .heading-anchor,
+.md-body h4:hover .heading-anchor,
+.md-body h5:hover .heading-anchor,
+.md-body h6:hover .heading-anchor,
+.heading-anchor:focus-visible {
+  opacity: 1;
+}
+
+.md-body p {
+  margin: 0 0 1.05em;
+}
+
+.md-body a {
+  color: var(--accent);
+  text-decoration: none;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.md-body a:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.md-body a[data-link-type="external"]::after {
+  content: "↗";
+  margin-left: 0.18em;
+  font-size: 0.78em;
+  vertical-align: 0.25em;
+  opacity: 0.55;
+}
+
+.md-body strong {
+  color: var(--text-strong);
+  font-weight: 680;
+}
+
+.md-body em {
+  font-style: italic;
+}
+
+.md-body del {
+  color: var(--text-muted);
+}
+
+.md-body hr {
+  height: 1px;
+  margin: 2.4em 0;
+  border: none;
+  background: var(--border);
+}
+
+.md-body ul,
+.md-body ol {
+  margin: 0 0 1.05em;
+  padding-left: 1.55em;
+}
+
+.md-body li {
+  margin-bottom: 0.28em;
+}
+
+.md-body li::marker {
+  color: var(--text-faint);
+}
+
+.md-body li > ul,
+.md-body li > ol {
+  margin: 0.28em 0 0;
+}
+
+.md-body .task-list-item {
+  list-style: none;
+  margin-left: -1.5em;
+}
+
+.md-body .task-list-item input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  margin-right: 8px;
+  accent-color: var(--accent);
+  vertical-align: -1px;
+}
+
+.md-body blockquote {
+  margin: 0 0 1.05em;
+  padding: 0.1em 0 0.1em 1.05em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+
+.md-body blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* --------------------------------------------------------------- callouts */
+
+.md-body blockquote.callout {
+  display: flex;
+  flex-direction: column;
+  padding: 0.85em 1.1em;
+  border-left: 3px solid var(--callout-color, var(--accent));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--callout-color, var(--accent)) 9%, transparent);
+  color: var(--text);
+}
+
+.md-body blockquote.callout .callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0 0 0.35em;
+  color: var(--callout-color, var(--accent));
+  font-weight: 660;
+  font-size: 0.94em;
+}
+
+.callout-glyph {
+  display: grid;
+  place-items: center;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 50%;
+  background: var(--callout-color, var(--accent));
+  color: var(--bg);
+  font-size: 0.8em;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.callout-note { --callout-color: var(--info); }
+.callout-tip { --callout-color: var(--ok); }
+.callout-important { --callout-color: var(--note); }
+.callout-warning { --callout-color: var(--warn); }
+.callout-caution { --callout-color: var(--danger); }
+
+/* ------------------------------------------------------------------ tables */
+
+.table-wrap {
+  margin: 0 0 1.3em;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+/* Keyboard users need a way to scroll a wide table; the wrapper is focusable,
+   so give it a visible ring when it is. */
+.table-wrap:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.md-body table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93em;
+}
+
+.md-body th,
+.md-body td {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-body th {
+  background: var(--surface-2);
+  color: var(--text-strong);
+  font-weight: 640;
+  white-space: nowrap;
+}
+
+.md-body tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.md-body tbody tr:hover td {
+  background: var(--accent-wash);
+}
+
+/* ------------------------------------------------------------------- code */
+
+.md-body code {
+  padding: 0.14em 0.38em;
+  border-radius: var(--radius-xs);
+  background: var(--inline-code-bg);
+  color: var(--inline-code);
+  font-family: var(--font-mono);
+  font-size: 0.855em;
+}
+
+.code-block {
+  margin: 0 0 1.3em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.code-block-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px 5px 13px;
+  background: var(--code-head);
+  border-bottom: 1px solid var(--border);
+}
+
+.code-lang {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.copy-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+.copy-btn:hover {
+  background: var(--surface-3);
+  color: var(--text-strong);
+}
+
+.copy-btn.copied {
+  color: var(--ok);
+}
+
+.md-body pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.md-body pre code {
+  padding: 0;
+  background: none;
+  color: var(--text);
+  font-size: 0.855em;
+  line-height: 1.6;
+}
+
+.md-body pre::-webkit-scrollbar,
+.table-wrap::-webkit-scrollbar {
+  height: 9px;
+}
+
+.md-body pre::-webkit-scrollbar-thumb,
+.table-wrap::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 5px;
+}
+
+/* highlight.js tokens, themed for both palettes */
+html[data-theme="dark"] {
+  --tok-keyword: #7fb2ff;
+  --tok-string: #e8a97e;
+  --tok-number: #b5d99c;
+  --tok-comment: #7d8b7a;
+  --tok-title: #e6d9a0;
+  --tok-attr: #a8d4f7;
+  --tok-type: #6fd3bd;
+  --tok-meta: #d7ba7d;
+}
+
+html[data-theme="light"] {
+  --tok-keyword: #0b53c4;
+  --tok-string: #a3352c;
+  --tok-number: #2b6a3a;
+  --tok-comment: #6a737d;
+  --tok-title: #8250a8;
+  --tok-attr: #0b5c8a;
+  --tok-type: #1a7f6d;
+  --tok-meta: #8a6d1f;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in,
+.hljs-tag { color: var(--tok-keyword); }
+.hljs-string,
+.hljs-regexp { color: var(--tok-string); }
+.hljs-number { color: var(--tok-number); }
+.hljs-comment,
+.hljs-quote { color: var(--tok-comment); font-style: italic; }
+.hljs-title,
+.hljs-name,
+.hljs-section { color: var(--tok-title); }
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable { color: var(--tok-attr); }
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-params { color: var(--tok-type); }
+.hljs-symbol,
+.hljs-bullet,
+.hljs-meta { color: var(--tok-meta); }
+.hljs-addition { color: var(--ok); }
+.hljs-deletion { color: var(--danger); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+
+/* ------------------------------------------------------------------ images */
+
+.md-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+/* Restored-but-not-yet-read tab, and the tail marker while a long document is
+   still streaming in. Local reads land fast enough that the first is usually a
+   single frame; the second only shows on documents of a few thousand lines. */
+.pane-pending {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 0 40px;
+  color: var(--text-faint);
+  font-size: 0.9em;
+}
+
+.pane-pending::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The pane animates in on activation. Re-rendering an evicted tab would replay
+   that animation on every switch, which reads as flicker. */
+.pane.rehydrated {
+  animation: none;
+}
+
+/* ------------------------------------------------------------ error state */
+
+.load-error {
+  max-width: 60ch;
+  padding: 22px 24px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
+.load-error h2 {
+  margin: 0 0 10px;
+  font-size: 1.1em;
+  color: var(--danger);
+  border: none;
+}
+
+.load-error p {
+  margin: 0 0 8px;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.load-error-hint {
+  font-family: var(--font-text) !important;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------- responsive */
+
+@media (max-width: 720px) {
+  #outline {
+    display: none;
+  }
+  .pane {
+    padding: 26px 22px 80px;
+  }
+}

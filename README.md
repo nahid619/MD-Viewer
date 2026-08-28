@@ -1,0 +1,290 @@
+# MD Viewer — a fast, tabbed Markdown viewer for Windows
+
+**MD Viewer is a free, open-source Markdown viewer and `.md` file reader for
+Windows.** Double-click any `.md` or `.markdown` file and it opens straight
+into a rendered preview — no editor, no browser extension, no Electron. Built
+with Tauri (Rust + WebView2), so the install is a few megabytes instead of
+several hundred.
+
+[![Download](https://img.shields.io/github/v/release/YOUR-USERNAME/md-viewer?label=download&style=for-the-badge)](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)
+
+---
+
+## ⬇️ Download
+
+**[Download the latest installer for Windows →](https://github.com/YOUR-USERNAME/md-viewer/releases/latest)**
+
+Grab `MD-Viewer_0.3.0_x64-setup.exe` from the Releases page and run it. It
+installs for your user account only, so there is no admin prompt, and it
+registers `.md` and `.markdown` file associations automatically.
+
+If you find this useful, a ⭐ on the repo genuinely helps other people find it.
+
+<!-- Replace with a real screenshot: docs/screenshot.png -->
+<!-- ![MD Viewer rendering a Markdown file in dark theme](docs/screenshot.png) -->
+
+---
+
+## Features
+
+- **Tabbed** — open many documents in one window
+- **Click-to-preview** — double-click a `.md` in Explorer, get a rendered view
+  instantly; no raw-text step
+- **Single instance** — a second file opens as a new tab in the *existing*
+  window, whatever folder it came from
+- **Dark and light themes** — high-contrast, editor-style rendering
+- **Syntax-highlighted code blocks** — ~19 languages via highlight.js
+- **Live outline** — jump between headings
+- **In-document search** — <kbd>Ctrl</kbd>+<kbd>F</kbd>
+- **Live reload** — edits made in VS Code or any other editor appear
+  automatically
+- **GitHub Flavored Markdown** — tables, task lists, callouts, fenced code
+- **Tiny** — a few MB installed, low idle CPU (event-driven file watching, not
+  polling)
+- **Offline and private** — no telemetry, no network calls, no account
+
+### What it is not
+
+- Not an editor. Preview only, by design.
+- No Mermaid diagram rendering (~2 MB of JavaScript against a project whose
+  whole point is a small install).
+- Tabs can't be dragged to reorder — `dragDropEnabled` (needed for dropping
+  files onto the window) conflicts with HTML5 drag events on Windows.
+  <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>9</kbd>
+  cover most of the need.
+- Not byte-identical to VS Code's preview on obscure GFM edge cases, though
+  visually very close — same parser family, same contrast approach.
+
+---
+
+## Usage
+
+- Double-click any `.md`/`.markdown` file in Explorer.
+- Drag-and-drop onto the window, or press <kbd>Ctrl</kbd>+<kbd>O</kbd>.
+- To make MD Viewer the *default* for `.md` files: right-click one →
+  **Open with** → **Choose another app** → pick MD Viewer → tick
+  "Always use this app".
+
+See **[USER_GUIDE.md](USER_GUIDE.md)** for day-to-day use and the full keyboard
+shortcut list, **[tech-behind-md-viewer.md](tech-behind-md-viewer.md)** for how
+it works internally, and **[CHANGELOG.md](CHANGELOG.md)** for what changed in
+each release.
+
+---
+
+## Building from source
+
+Most people should just [download the installer](https://github.com/YOUR-USERNAME/md-viewer/releases/latest).
+Read on only if you want to build it yourself.
+
+### One-time setup (Windows)
+
+Three prerequisites, in this order. The first one is the one people skip, and
+skipping it produces a confusing wall of linker errors rather than a clear
+"not installed" message — so do it first.
+
+#### 1. MSVC C++ build tools — required, not optional
+
+Rust's Windows toolchain does not ship a linker. It calls `link.exe` from
+Microsoft's C++ tools, and without them **every crate fails to link**.
+`rustup` offers to install these during setup, but it is easy to decline or
+miss, and rustup will happily finish without them.
+
+From an **administrator** terminal:
+
+```powershell
+winget install -e --id Microsoft.VisualStudio.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+```
+
+The `--override` portion is what actually installs the compiler, linker and
+Windows SDK. A bare `winget install` gives you an empty installer shell and
+leaves you with the same failure.
+
+Prefer a GUI? Download **Build Tools for Visual Studio** from
+[visualstudio.microsoft.com/downloads](https://visualstudio.microsoft.com/downloads)
+(under "Tools for Visual Studio"), run it, and tick **Desktop development with
+C++**, making sure the **Windows SDK** is checked in the right-hand pane.
+
+Budget roughly 5–7 GB and 15–30 minutes. **Reboot afterwards** — an installer
+exit code of 3010 means exactly that.
+
+#### 2. Rust
+
+Install via [rustup.rs](https://rustup.rs) — download `rustup-init.exe` and
+accept the defaults.
+
+#### 3. Node.js
+
+Install a current LTS from [nodejs.org](https://nodejs.org). Vite 8 requires
+Node `^20.19.0 || >=22.12.0`.
+
+**WebView2** is already present on Windows 11 and on updated Windows 10. If it
+is missing, Windows Update will fetch it, or you can install the Evergreen
+Bootstrapper from Microsoft.
+
+### Verify before you build
+
+```
+doctor.cmd
+```
+
+This checks everything at once and saves a copy to `doctor-report.txt`. Two
+lines decide whether a build can succeed:
+
+- **`=== Visual Studio installs ===`** must list a path. Blank means step 1
+  did not happen, or installed without the C++ workload.
+- **`=== link.exe on PATH ===`** must not lead with a path under `Git`,
+  `msys` or `cygwin`. Those ship a GNU coreutils tool that is also named
+  `link.exe` but is not a linker; if it wins on PATH, rustc calls it and
+  every crate fails. `dev.cmd` and `build.cmd` guard against this by putting
+  MSVC first, so a Git hit here is survivable — an empty Visual Studio
+  section is not.
+
+Both are explained in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+### Build steps
+
+Double-click **`build.cmd`**, or from a Command Prompt in this folder:
+
+```
+build.cmd
+```
+
+That sets up the MSVC environment before building, which avoids a common
+`link.exe` collision — see [TROUBLESHOOTING.md](TROUBLESHOOTING.md). If your
+PATH is already clean you can use npm directly:
+
+```powershell
+npm install
+npm run tauri:build
+```
+
+First build takes a few minutes (Rust compiles the whole dependency tree).
+Subsequent builds are much faster.
+
+When it finishes, your installer is at:
+
+```
+src-tauri\target\release\bundle\nsis\MD Viewer_0.3.0_x64-setup.exe
+```
+
+### Running it without building an installer
+
+```
+dev.cmd
+```
+
+or, equivalently, `npm install && npm run tauri:dev` from a shell where the
+MSVC linker is on PATH.
+
+Note: single-instance file-forwarding only works with the *installed* build,
+since it relies on the OS launching a second process of the same registered
+executable.
+
+### Browser preview (no Rust needed)
+
+```powershell
+npm install
+npm run dev
+```
+
+Then open <http://localhost:1420>. This runs the UI with no desktop backend:
+rendering, outline, find, theme and zoom all work, and you can drop a file onto
+the page or use <kbd>Ctrl</kbd>+<kbd>O</kbd>. Anything that needs a real
+filesystem path — reload on external edit, relative links between documents,
+Show in Explorer — is unavailable and says so. Useful for iterating on the
+frontend without waiting on a Rust build.
+
+### Tests
+
+```powershell
+npm test          :: rendering pipeline, no build needed
+npm run test:all  :: the above, plus a boot test against the built bundle
+```
+
+Covers the rendering pipeline: HTML sanitizing, heading slugs, link
+classification, code fences, callouts, path resolution, and find. Runs in
+Node against jsdom, so it needs no Windows toolchain — useful as a fast check
+before the much slower `tauri:build`.
+
+`npm run test:boot` (run after `npm run build`) loads the bundled frontend with
+no Tauri globals present and asserts it still boots, styles itself and opens a
+dropped file. It guards a regression where one unguarded Tauri call at module
+scope left the window blank and inert.
+
+### Something went wrong?
+
+See [TROUBLESHOOTING.md](TROUBLESHOOTING.md), or run `doctor.cmd` and read the
+first line of output.
+
+---
+
+## Project layout
+
+```
+md-viewer/
+├── src/                    # Frontend — the actual UI
+│   ├── index.html          # App shell: tab bar, outline, find bar, status bar
+│   ├── style.css           # Design tokens + both themes + markdown styling
+│   ├── main.js             # Tabs, shortcuts, link routing, live reload
+│   └── lib/
+│       ├── markdown.js     # markdown-it setup, callouts, slugs, DOM pass
+│       ├── sanitize.js     # Strips executable HTML from rendered documents
+│       ├── highlight.js    # highlight.js with a curated language set
+│       ├── find.js         # Ctrl+F
+│       └── paths.js        # Windows path helpers
+├── src-tauri/              # Rust backend
+│   ├── src/main.rs         # Single-instance, file reading, launch handshake
+│   ├── tauri.conf.json     # Window, CSP, asset protocol, file associations
+│   ├── capabilities/       # What the frontend is allowed to call
+│   └── icons/              # App icons
+├── tests/render.test.mjs
+├── package.json
+└── vite.config.js
+```
+
+## Customizing
+
+- **Colors**: two token blocks at the top of `src/style.css`,
+  `html[data-theme="dark"]` and `html[data-theme="light"]`. Nothing outside
+  those blocks hardcodes a color, so retheming means editing one place.
+- **Reading width**: `.md-body { max-width: 78ch }`. It's in `ch` rather than
+  pixels so the line length stays constant as you zoom.
+- **Syntax highlighting languages**: `src/lib/highlight.js` imports about
+  nineteen grammars by hand. Add one there if you need it — importing all ~190
+  would add roughly 800 KB.
+- **Icons**: replace `src-tauri/icons/`, or run
+  `npx tauri icon path/to/logo.png` to regenerate the set from one image.
+- **File-type icon didn't update after install**: Windows caches these
+  aggressively; a reboot or `ie4uinit.exe -show` fixes it.
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome. If you hit a bug, please run `doctor.cmd`
+and paste `doctor-report.txt` into the issue — it answers most of the questions
+I'd otherwise have to ask.
+
+## Support this project
+
+MD Viewer is free and open source. If it saved you some time:
+
+- ⭐ **Star this repository** — it's the single most useful thing you can do,
+  and it's what makes the project findable for the next person
+- 🐛 [Open an issue](https://github.com/YOUR-USERNAME/md-viewer/issues) for bugs
+  or feature ideas
+- 🔗 Share it with someone who keeps opening `.md` files in Notepad
+
+## License
+
+[MIT](LICENSE) — free for personal and commercial use.
+
+---
+
+<sub>Keywords: markdown viewer, md viewer, markdown reader, .md file opener,
+open md files on Windows, markdown preview app, offline markdown viewer,
+lightweight markdown viewer, Tauri markdown app, Windows markdown viewer,
+free markdown viewer.</sub>
