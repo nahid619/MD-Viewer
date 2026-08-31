@@ -1,5 +1,10 @@
 # Changelog
 
+> **Note on version numbers:** Windows and Linux are currently packaged and
+> versioned independently. Entries below are numbered against the Windows
+> release line unless a section says otherwise; the Linux `.deb` has its own
+> line starting at 0.2.6 and hasn't picked up the fixes below yet.
+
 ## 0.3.0
 
 A correctness and performance release. Nothing about how the app looks or which
@@ -238,3 +243,17 @@ was, and it is the change that matters.
 
 Opening five files already produced one process group, not five —
 `tauri-plugin-single-instance` was wired up correctly in 0.2.6.
+
+---
+
+## Linux 0.2.6 (`.deb`)
+
+First packaged release for Debian/Ubuntu (`amd64`), built from the 0.2.6
+codebase referenced above — predates the Windows-focused layout and
+background-tab memory fixes in 0.3.0 further up this file. Runs on
+WebKitGTK rather than WebView2; the WebKit-specific compositing notes
+referenced above apply to this build, not the Windows one.
+
+Package: `md-viewer_0.2.6_amd64.deb` · depends on `libwebkit2gtk-4.1-0`,
+`libgtk-3-0` · installs to `/usr/bin/md-viewer` with a desktop entry and
+hicolor icons at 32/128/256px.

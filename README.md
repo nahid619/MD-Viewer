@@ -1,24 +1,49 @@
-# MD Viewer — a fast, tabbed Markdown viewer for Windows
+# MD Viewer — a fast, tabbed Markdown viewer for Windows and Linux
 
 **MD Viewer is a free, open-source Markdown viewer and `.md` file reader for
-Windows.** Double-click any `.md` or `.markdown` file and it opens straight
-into a rendered preview — no editor, no browser extension, no Electron. Built
-with Tauri (Rust + WebView2), so the install is a few megabytes instead of
-several hundred.
+Windows and Linux.** Double-click any `.md` or `.markdown` file and it opens
+straight into a rendered preview — no editor, no browser extension, no
+Electron. Built with Tauri (Rust + a native WebView), so the install is a few
+megabytes instead of several hundred.
 
 [![Download](https://img.shields.io/github/v/release/nahid619/md-viewer?label=download&style=for-the-badge)](https://github.com/nahid619/md-viewer/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=for-the-badge)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4?style=for-the-badge&logo=windows)](https://github.com/nahid619/md-viewer/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-0078D4?style=for-the-badge)](https://github.com/nahid619/md-viewer/releases/latest)
 
 ---
 
 ## ⬇️ Download
 
-**[Download the latest installer for Windows →](https://github.com/nahid619/md-viewer/releases/latest)**
+**[Grab the latest release for your platform →](https://github.com/nahid619/md-viewer/releases/latest)**
 
-Grab `MD-Viewer_0.3.0_x64-setup.exe` from the Releases page and run it. It
-installs for your user account only, so there is no admin prompt, and it
-registers `.md` and `.markdown` file associations automatically.
+| Platform | File | Version |
+|---|---|---|
+| Windows 10 / 11 | `MD-Viewer_0.3.0_x64-setup.exe` | 0.3.0 |
+| Debian / Ubuntu (amd64) | `MD-Viewer_0.2.6_amd64.deb` | 0.2.6 |
+
+> **Why two version numbers?** Windows and Linux are packaged and versioned
+> independently right now — the `.deb` was built from an earlier snapshot and
+> hasn't caught up to the Windows 0.3.0 layout/performance fixes yet (see
+> [CHANGELOG.md](CHANGELOG.md)). Each platform's badge/version reflects what's
+> actually in that download, not a shared release number. Each platform also
+> has its own release notes on the [Releases page](https://github.com/nahid619/md-viewer/releases).
+
+**Windows:** run the `.exe`. It installs for your user account only, so there
+is no admin prompt, and it registers `.md`/`.markdown` file associations
+automatically.
+
+**Debian / Ubuntu:**
+
+```bash
+sudo apt install ./MD-Viewer_0.2.6_amd64.deb
+```
+
+This pulls in `libwebkit2gtk-4.1-0` and `libgtk-3-0` if they're missing,
+installs the binary to `/usr/bin/md-viewer`, and registers the app + a
+`.md`/`.markdown` MIME association in your desktop menu. Launch it from your
+app launcher, or run `md-viewer` from a terminal. To make it the default
+handler for `.md` files, right-click one in your file manager → **Open
+With** → **Other Application** → pick **MD Viewer**.
 
 If you find this useful, a ⭐ on the repo genuinely helps other people find it.
 
@@ -54,6 +79,9 @@ If you find this useful, a ⭐ on the repo genuinely helps other people find it.
   files onto the window) conflicts with HTML5 drag events on Windows.
   <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>9</kbd>
   cover most of the need.
+- The Linux `.deb` (0.2.6) predates the layout/performance fixes described in
+  [CHANGELOG.md](CHANGELOG.md) for 0.3.0 — those haven't been rebuilt for
+  Linux yet.
 - Not byte-identical to VS Code's preview on obscure GFM edge cases, though
   visually very close — same parser family, same contrast approach.
 
@@ -76,8 +104,34 @@ each release.
 
 ## Building from source
 
-Most people should just [download the installer](https://github.com/nahid619/md-viewer/releases/latest).
+Most people should just [download a release](https://github.com/nahid619/md-viewer/releases/latest).
 Read on only if you want to build it yourself.
+
+### One-time setup (Linux — Debian/Ubuntu)
+
+```bash
+sudo apt update
+sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+  librsvg2-dev build-essential curl wget file libssl-dev
+```
+
+Then install Rust ([rustup.rs](https://rustup.rs)) and Node.js (a current LTS
+from [nodejs.org](https://nodejs.org); Vite 8 requires Node
+`^20.19.0 || >=22.12.0`).
+
+```bash
+npm install
+npm run tauri:build
+```
+
+The `.deb` (and an AppImage, if that target is enabled) lands in
+`src-tauri/target/release/bundle/`. Package name and dependency list come from
+`src-tauri/tauri.conf.json`.
+
+For other distros, swap the package names above: Fedora needs
+`webkit2gtk4.1-devel gtk3-devel`, Arch needs `webkit2gtk-4.1 gtk3` — the
+[Tauri Linux prerequisites guide](https://v2.tauri.app/start/prerequisites/#linux)
+covers the full matrix.
 
 ### One-time setup (Windows)
 
@@ -144,7 +198,7 @@ lines decide whether a build can succeed:
 
 Both are explained in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-### Build steps
+### Build steps (Windows)
 
 Double-click **`build.cmd`**, or from a Command Prompt in this folder:
 
@@ -172,12 +226,18 @@ src-tauri\target\release\bundle\nsis\MD Viewer_0.3.0_x64-setup.exe
 
 ### Running it without building an installer
 
+Windows:
+
 ```
 dev.cmd
 ```
 
 or, equivalently, `npm install && npm run tauri:dev` from a shell where the
 MSVC linker is on PATH.
+
+Linux: `npm install && npm run tauri:dev` (no wrapper script needed — there's
+no linker-shadowing issue on Linux, that's a Windows/Git-Bash-specific trap,
+see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
 
 Note: single-instance file-forwarding only works with the *installed* build,
 since it relies on the OS launching a second process of the same registered
@@ -216,8 +276,10 @@ scope left the window blank and inert.
 
 ### Something went wrong?
 
-See [TROUBLESHOOTING.md](TROUBLESHOOTING.md), or run `doctor.cmd` and read the
-first line of output.
+On Windows, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md), or run `doctor.cmd`
+and read the first line of output. On Linux, the most common failure is a
+missing system dependency (webkit2gtk/gtk3) reported by the linker at build
+time — install the packages listed above and re-run `npm run tauri:build`.
 
 ---
 
@@ -264,9 +326,11 @@ md-viewer/
 
 ## Contributing
 
-Issues and pull requests are welcome. If you hit a bug, please run `doctor.cmd`
-and paste `doctor-report.txt` into the issue — it answers most of the questions
-I'd otherwise have to ask.
+Issues and pull requests are welcome. On Windows, if you hit a bug, please run
+`doctor.cmd` and paste `doctor-report.txt` into the issue — it answers most of
+the questions I'd otherwise have to ask. On Linux, please include your distro,
+`md-viewer --version` if available, and the output of running `md-viewer` from
+a terminal (it'll surface WebKitGTK errors that don't show up otherwise).
 
 ## Support this project
 
@@ -285,6 +349,7 @@ MD Viewer is free and open source. If it saved you some time:
 ---
 
 <sub>Keywords: markdown viewer, md viewer, markdown reader, .md file opener,
-open md files on Windows, markdown preview app, offline markdown viewer,
-lightweight markdown viewer, Tauri markdown app, Windows markdown viewer,
-free markdown viewer.</sub>
+open md files on Windows, open md files on Linux, markdown preview app,
+offline markdown viewer, lightweight markdown viewer, Tauri markdown app,
+Windows markdown viewer, Linux markdown viewer, Debian markdown viewer, free
+markdown viewer.</sub>

@@ -1,5 +1,56 @@
 # Troubleshooting
 
+## Linux
+
+### `.deb` won't install / dependency errors
+
+```
+sudo apt install ./MD-Viewer_0.2.6_amd64.deb
+```
+
+Using `apt install ./file.deb` (not `dpkg -i`) lets apt resolve and fetch
+`libwebkit2gtk-4.1-0` and `libgtk-3-0` automatically. If you used `dpkg -i` and
+got a dependency error, run `sudo apt --fix-broken install` afterwards.
+
+### App window opens blank, or crashes on launch
+
+Run it from a terminal to see the real error:
+
+```
+md-viewer
+```
+
+This is almost always a missing or too-old WebKitGTK. Confirm the version:
+
+```
+apt list --installed | grep webkit2gtk
+```
+
+You need `libwebkit2gtk-4.1-0` specifically — `4.0` (the older API) will not
+satisfy it, and some distros still default to that on their standard repos.
+
+### Building from source fails at `pkg-config` or linking
+
+Missing system dev packages, not a Rust problem. Install the dependencies in
+the [README's Linux build section](README.md#one-time-setup-linux--debianubuntu)
+before running `npm run tauri:build`. The error usually names the missing
+`.pc` file (e.g. `webkit2gtk-4.1.pc`) — that maps directly to the `-dev`
+package that provides it.
+
+### Icon doesn't show up in the app menu
+
+Icon caches on Linux desktops are cached similarly to Windows. Try:
+
+```
+sudo gtk-update-icon-cache /usr/share/icons/hicolor
+```
+
+or log out and back in.
+
+---
+
+## Windows
+
 ## `dev.cmd` opens a window that closes instantly
 
 Fixed in this version. The scripts now `pause` before exiting, so the window
