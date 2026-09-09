@@ -20,6 +20,7 @@ const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in windo
 import { enhance, highlightPending, parseDocument, renderChunk } from "./lib/markdown.js";
 import { Finder } from "./lib/find.js";
 import { fileName, isMarkdownPath, normalizeKey, resolveRelative } from "./lib/paths.js";
+import { blockAtTop, clamp, readAnchors } from "./lib/anchor.js";
 
 /* ------------------------------------------------------------------- state */
 
@@ -29,8 +30,22 @@ import { fileName, isMarkdownPath, normalizeKey, resolveRelative } from "./lib/p
  *   headings: Array<{level:number,text:string,slug:string}>, words: number,
  *   mtime: number, error: boolean, virtual: boolean, loaded: boolean,
  *   raw: string|null, rendered: boolean, job: {cancelled:boolean}|null,
- *   scrollTop: number, watching: boolean, observer: IntersectionObserver|null
+ *   scrollTop: number, watching: boolean, observer: IntersectionObserver|null,
+ *   anchor: Anchor|null, restoreAnchor: Anchor|null, anchorLocked: boolean
  * }} OpenFile
+ */
+
+/**
+ * A reading position, expressed as content rather than as a measurement.
+ *
+ * `b` is the `data-block` index of the block at the top of the pane and `f` how
+ * far into it, which is exact for an unchanged file at any width or zoom. `s`
+ * (nearest heading slug) and `r` (document-wide ratio) are the fallbacks for
+ * when the file has been edited underneath us and that block no longer means
+ * what it did. `m` is the mtime the position was taken against, which is how we
+ * know which of the three to trust.
+ *
+ * @typedef {{ b: number|null, f: number, s: string|null, r: number, m: number }} Anchor
  */
 
 /** @type {Map<string, OpenFile>} */
@@ -170,12 +185,23 @@ addEventListener(
 
 /* ----------------------------------------------------------------- session */
 
-/* Which files were open, in what order, and which one was in front — the
-   Sublime Text behaviour. Deliberately *not* stored: file contents (always
-   re-read from disk, so nothing goes stale) and scroll offsets (fragile
-   against zoom, width mode and images reflowing after load). */
+/* Which files were open, in what order, which one was in front, and where you
+   were reading in each — the Sublime Text behaviour. File contents are still
+   deliberately *not* stored: they're always re-read from disk, so nothing goes
+   stale.
+
+   Reading positions were left out until v0.4.0 for a good reason: the thing
+   being stored was a pixel offset, and a pixel offset is meaningless once the
+   layout it was measured under changes. Zoom, width mode and images reflowing
+   after load all invalidate it. What's stored now is an Anchor — a block index
+   plus fallbacks — so restoring means finding an element and scrolling to it,
+   which is computed against the *current* layout and can't drift. */
 
 const SESSION_LIMIT = 30;
+
+/* Version 2 adds `anchors`. A v1 payload from an older install still loads —
+   it just has no positions in it. */
+const SESSION_VERSION = 2;
 
 /** Set while restore is mounting tabs, so the mount path doesn't write the
  *  session back out once per file while it's still half-built. */
@@ -199,12 +225,23 @@ function saveSession() {
        them would bring them back permanently broken. */
     const open = [...files.values()].filter((f) => !f.virtual).slice(-SESSION_LIMIT);
     const active = activeKey ? files.get(activeKey) : null;
+
+    /* `restoreAnchor` is included, not just `anchor`: a tab that was restored
+       and never activated has no live position of its own, and dropping the one
+       it came back with would lose your place in it after a second restart. */
+    const anchors = {};
+    for (const file of open) {
+      const anchor = file.anchor ?? file.restoreAnchor;
+      if (anchor) anchors[normalizeKey(file.path)] = anchor;
+    }
+
     localStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
-        v: 1,
+        v: SESSION_VERSION,
         files: open.map((f) => f.path),
         active: active && !active.virtual ? active.path : null,
+        anchors,
       }),
     );
   } catch {
@@ -220,17 +257,13 @@ function loadSession() {
     if (!raw || !Array.isArray(raw.files)) return null;
     const paths = raw.files.filter((p) => typeof p === "string" && isMarkdownPath(p));
     if (!paths.length) return null;
-    return { files: paths.slice(-SESSION_LIMIT), active: raw.active ?? null };
+    return {
+      files: paths.slice(-SESSION_LIMIT),
+      active: raw.active ?? null,
+      anchors: readAnchors(raw.anchors),
+    };
   } catch {
     return null;
-  }
-}
-
-function clearSession() {
-  try {
-    localStorage.removeItem(SESSION_KEY);
-  } catch {
-    /* nothing to clear */
   }
 }
 
@@ -251,6 +284,9 @@ async function restoreSession() {
     const key = normalizeKey(path);
     if (files.has(key)) continue;
     const file = createFileEntry(path, key);
+    /* Consumed once, by hydrate(), whenever this tab is first looked at —
+       which for every tab but the front one is not until it's clicked. */
+    file.restoreAnchor = saved.anchors?.[key] ?? null;
     markPending(file, "Loading…");
     mountFile(file, key, { activate: false });
     keys.push(key);
@@ -261,6 +297,175 @@ async function restoreSession() {
   const preferred = saved.active ? normalizeKey(saved.active) : null;
   const target = preferred && files.has(preferred) ? preferred : keys[keys.length - 1];
   setActive(target);
+}
+
+/* --------------------------------------------------------- reading position
+
+   Capturing and re-applying a position, without ever storing a measurement.
+
+   Capture walks the stamped blocks to find which one is at the top of the pane;
+   restore finds that block again and scrolls to it. The asymmetry that matters
+   is that both halves read the *current* layout, so nothing carried across a
+   restart has to stay true — the window can be resized, the zoom changed, the
+   machine rebooted, and the block is still the block. */
+
+/** Long enough that a flick of the wheel writes once, short enough that a
+ *  power cut costs you a second of reading at most. */
+const ANCHOR_DEBOUNCE_MS = 250;
+
+/** Re-applies after the first paint, to absorb late layout: fonts finishing,
+ *  lazy images sizing, a grammar landing. All cancelled the moment the reader
+ *  touches anything. */
+const SETTLE_DELAYS_MS = [0, 120, 400, 900];
+
+let anchorTimer;
+
+/** Offset of `node` within the pane's scrollable content. Deliberately not
+ *  `offsetTop`, which is relative to the nearest positioned ancestor and so
+ *  reports nonsense for anything inside a scrolling table wrapper. */
+function contentTop(pane, node) {
+  return node.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+}
+
+/**
+ * Record where `file` is being read, in memory. Callers persist it separately.
+ *
+ * @param {OpenFile|null|undefined} file
+ */
+function captureAnchor(file) {
+  if (!file || file.virtual || file.error || !file.rendered || restoring) return;
+  const pane = file.paneEl;
+
+  // Scrolled back to the top: forget the position rather than storing one, so
+  // reopening the file opens it at the top like it would the first time.
+  if (pane.scrollTop <= 2) {
+    file.anchor = null;
+    return;
+  }
+
+  const scrollable = pane.scrollHeight - pane.clientHeight;
+  const ratio = scrollable > 8 ? clamp(pane.scrollTop / scrollable, 0, 1) : 0;
+  const blocks = file.bodyEl.querySelectorAll("[data-block]");
+  const at = blockAtTop((i) => contentTop(pane, blocks[i]), blocks.length, pane.scrollTop);
+
+  if (at === -1) {
+    // No blocks (an empty or unreadable document): the ratio is all there is.
+    file.anchor = { b: null, f: 0, s: null, r: ratio, m: file.mtime };
+    return;
+  }
+
+  const block = blocks[at];
+  const top = contentTop(pane, block);
+  const height = block.getBoundingClientRect().height || 1;
+  const fraction = clamp((pane.scrollTop - top) / height, 0, 1);
+
+  /* Nearest heading at or above the block, for the edited-file fallback. Walked
+     backwards through the block list, which is DOM order and costs no layout —
+     the outline observer can't help here because it only tracks the *active*
+     tab and only while it's on screen. */
+  let slug = null;
+  for (let i = at; i >= 0 && at - i < 500; i--) {
+    const candidate = blocks[i].dataset.slug;
+    if (candidate) {
+      slug = candidate;
+      break;
+    }
+  }
+
+  file.anchor = {
+    b: Number(block.dataset.block),
+    f: fraction,
+    s: slug,
+    r: ratio,
+    m: file.mtime,
+  };
+}
+
+/** Debounced capture-and-persist, driven by the pane's scroll listener. */
+function queueAnchorCapture(key) {
+  if (restoring) return;
+  clearTimeout(anchorTimer);
+  anchorTimer = setTimeout(() => {
+    captureAnchor(files.get(key));
+    queueSessionSave();
+  }, ANCHOR_DEBOUNCE_MS);
+}
+
+/**
+ * Scroll `file` to `anchor`, walking down the fallback ladder until something
+ * matches. Returns the rung that was used, or null when nothing could be.
+ *
+ * @param {OpenFile} file
+ * @param {Anchor} anchor
+ * @param {{trustBlock?: boolean, allowRatio?: boolean}} [options]
+ * @returns {"block"|"heading"|"ratio"|null}
+ */
+function applyAnchor(file, anchor, { trustBlock = true, allowRatio = true } = {}) {
+  const pane = file.paneEl;
+  const limit = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  if (limit <= 0) return null;
+
+  /* Rung one: the exact block. Only trusted when the file on disk is the file
+     the position was taken against — otherwise block 14 may be something else
+     entirely now. */
+  if (trustBlock && anchor.b !== null) {
+    const block = file.bodyEl.querySelector(`[data-block="${anchor.b}"]`);
+    if (block) {
+      const height = block.getBoundingClientRect().height || 0;
+      pane.scrollTop = clamp(contentTop(pane, block) + (anchor.f || 0) * height, 0, limit);
+      return "block";
+    }
+  }
+
+  /* Rung two: the heading it was under. Survives edits that shift block
+     numbering, which is most of them. */
+  if (anchor.s) {
+    const heading = headingNode(pane, anchor.s);
+    if (heading) {
+      pane.scrollTop = clamp(contentTop(pane, heading), 0, limit);
+      return "heading";
+    }
+  }
+
+  /* Rung three: proportional. Crude, but it lands you in the right half of a
+     document that has been rewritten. */
+  if (allowRatio && anchor.r > 0) {
+    pane.scrollTop = clamp(anchor.r * limit, 0, limit);
+    return "ratio";
+  }
+
+  return null;
+}
+
+/**
+ * Re-apply an anchor a few times after the render finishes.
+ *
+ * Scrolling to an element is computed against current layout, so it's immune to
+ * zoom and width — but not to layout that arrives *after* the scroll. A lazy
+ * image above the target sizing itself pushes the target down. Each re-apply is
+ * abandoned as soon as the reader does anything, so this can never fight a
+ * deliberate scroll.
+ */
+function settleAnchor(file, anchor, trustBlock) {
+  const stop = () => file.anchorLocked || files.get(activeKey) !== file;
+  const again = () => {
+    if (stop()) return;
+    applyAnchor(file, anchor, { trustBlock, allowRatio: false });
+    syncProgress();
+  };
+
+  for (const delay of SETTLE_DELAYS_MS) {
+    if (delay === 0) requestAnimationFrame(again);
+    else setTimeout(again, delay);
+  }
+
+  /* Images are the main source of late reflow and they don't all report through
+     one event, so listen for the window rather than guessing a delay. */
+  const onLoad = (event) => {
+    if (event.target?.tagName === "IMG") again();
+  };
+  file.bodyEl.addEventListener("load", onLoad, { capture: true });
+  setTimeout(() => file.bodyEl.removeEventListener("load", onLoad, { capture: true }), 2000);
 }
 
 /* ------------------------------------------------------------------ toasts */
@@ -438,6 +643,8 @@ function evictStaleTabs() {
     cancelRender(file);
     detachOutlineObserver(file);
     file.scrollTop = file.paneEl.scrollTop;
+    // Last chance: once the DOM is gone there is nothing left to measure.
+    captureAnchor(file);
     file.bodyEl.replaceChildren();
     file.rendered = false;
   }
@@ -446,7 +653,12 @@ function evictStaleTabs() {
 function setActive(key, { focusTab = false } = {}) {
   if (!files.has(key)) return;
   const previous = activeKey ? files.get(activeKey) : null;
-  if (previous && previous !== files.get(key)) previous.scrollTop = previous.paneEl.scrollTop;
+  if (previous && previous !== files.get(key)) {
+    previous.scrollTop = previous.paneEl.scrollTop;
+    // The debounce may not have fired yet; don't lose the last flick of scroll.
+    clearTimeout(anchorTimer);
+    captureAnchor(previous);
+  }
 
   activeKey = key;
 
@@ -603,10 +815,14 @@ function cancelRender(file) {
  * appears almost immediately and the rest streams in underneath. The job is
  * cancellable, because a reload or a tab close can land mid-stream.
  */
-async function renderInto(file, raw, { restoreScroll = null } = {}) {
+async function renderInto(file, raw, { restoreScroll = null, anchor = null, trustBlock = true } = {}) {
   cancelRender(file);
   const job = { cancelled: false };
   file.job = job;
+  /* A fresh restore gets a fresh lock: whatever the reader did in the previous
+     document has no bearing on this one. */
+  if (anchor) file.anchorLocked = false;
+  let anchored = false;
 
   let doc;
   try {
@@ -660,6 +876,15 @@ async function renderInto(file, raw, { restoreScroll = null } = {}) {
       if (restoreScroll) file.paneEl.scrollTop = restoreScroll;
     }
 
+    /* The target block may be in any chunk, so try after each one — but only
+       the element rungs. Falling back to a ratio here would measure a document
+       that is still growing and scroll somewhere visibly wrong before the real
+       target arrived. */
+    if (anchor && !file.anchorLocked) {
+      const used = applyAnchor(file, anchor, { trustBlock, allowRatio: false });
+      if (used) anchored = true;
+    }
+
     if (performance.now() - budgetStart >= FRAME_BUDGET_MS && i < doc.chunks.length - 1) {
       await nextFrame();
       budgetStart = performance.now();
@@ -673,6 +898,13 @@ async function renderInto(file, raw, { restoreScroll = null } = {}) {
   file.job = null;
   if (restoreScroll) file.paneEl.scrollTop = restoreScroll;
 
+  /* Now the whole document exists, so the ratio rung is meaningful and the
+     element rungs can be corrected against final layout. */
+  if (anchor && !file.anchorLocked) {
+    if (applyAnchor(file, anchor, { trustBlock, allowRatio: !anchored })) anchored = true;
+    if (anchored) settleAnchor(file, anchor, trustBlock);
+  }
+
   if (files.get(activeKey) === file) {
     buildOutline(file);
     attachOutlineObserver(file);
@@ -683,13 +915,31 @@ async function renderInto(file, raw, { restoreScroll = null } = {}) {
 
   // Colour arrives last and never blocks reading. `shouldStop` lets a reload
   // or close abandon it mid-flight.
-  highlightPending(file.bodyEl, { shouldStop: () => job.cancelled }).catch(() => {});
+  highlightPending(file.bodyEl, { shouldStop: () => job.cancelled })
+    .catch(() => {})
+    .then(() => {
+      /* Highlighting replaces the innerHTML of every code block it colours,
+         which detaches any <mark> inside one: the counter kept its total while
+         the highlights silently vanished and Enter stopped moving. Re-run the
+         search over the finished DOM, holding the reader on the match they were
+         already on. */
+      if (job.cancelled || finder.root !== file.bodyEl || !finder.query) return;
+      if (files.get(activeKey) !== file) return;
+      runFind(el.findInput.value, { keepPosition: true });
+    });
 }
 
 /** Re-render a tab whose DOM was evicted. No disk read: we kept the source. */
 function rehydrate(file) {
   file.paneEl.classList.add("rehydrated");
-  renderInto(file, file.raw, { restoreScroll: file.scrollTop }).finally(() => {
+  /* The anchor is better than the pixel offset even within one session: the
+     window may have been resized or the zoom changed while this tab sat
+     evicted. The offset stays as the fallback for a tab that was never
+     scrolled. */
+  const options = file.anchor
+    ? { anchor: file.anchor, trustBlock: true }
+    : { restoreScroll: file.scrollTop };
+  renderInto(file, file.raw, options).finally(() => {
     requestAnimationFrame(() => file.paneEl.classList.remove("rehydrated"));
   });
 }
@@ -727,16 +977,33 @@ function createFileEntry(path, key) {
   paneEl.addEventListener(
     "scroll",
     () => {
-      if (activeKey === key) requestAnimationFrame(syncProgress);
+      if (activeKey !== key) return;
+      requestAnimationFrame(syncProgress);
+      queueAnchorCapture(key);
     },
     { passive: true },
   );
+
+  /* Real input, not scroll events: a restore sets scrollTop itself, so using
+     "did the pane scroll" to mean "the reader moved" would have every restore
+     cancel its own follow-up corrections. */
+  for (const type of ["wheel", "keydown", "mousedown", "touchstart"]) {
+    paneEl.addEventListener(
+      type,
+      () => {
+        const file = files.get(key);
+        if (file) file.anchorLocked = true;
+      },
+      { passive: true },
+    );
+  }
 
   /** @type {OpenFile} */
   return {
     path, tabEl, paneEl, bodyEl,
     headings: [], words: 0, mtime: 0, error: false, virtual: false, loaded: false,
     raw: null, rendered: false, job: null, scrollTop: 0, watching: false, observer: null,
+    anchor: null, restoreAnchor: null, anchorLocked: false,
   };
 }
 
@@ -769,10 +1036,21 @@ async function hydrate(key) {
   const file = files.get(key);
   if (!file || file.loaded || file.virtual || !IS_TAURI) return;
   file.loaded = true; // claim it now so a fast double-activate can't double-read
+  /* Taken once. If this tab is later evicted and rebuilt, it restores from the
+     live `anchor` instead — re-applying the startup one would drag the reader
+     back to where they were yesterday. */
+  const anchor = file.restoreAnchor;
+  file.restoreAnchor = null;
   try {
     const result = await invoke("read_markdown_file", { path: file.path });
     file.mtime = result.mtime;
-    await renderInto(file, result.content);
+    /* The whole basis for trusting the exact block: same mtime means the token
+       stream is byte-identical, so block 14 is still block 14. A changed file
+       drops straight to the heading and ratio rungs. */
+    await renderInto(file, result.content, {
+      anchor,
+      trustBlock: Boolean(anchor) && anchor.m > 0 && anchor.m === result.mtime,
+    });
   } catch (error) {
     fillPaneWithError(file, String(error));
     if (key === activeKey) {
@@ -930,6 +1208,23 @@ if (IS_TAURI) {
     } catch {
       /* file vanished; leave the current render in place */
     }
+  });
+}
+
+/* A power cut can't be hooked, which is why capture runs on a debounce while
+   you read rather than at exit. These two just narrow the window further for
+   the ordinary cases: alt-tabbing away, minimising, or closing the window. */
+for (const [target, event] of [
+  [window, "blur"],
+  [window, "pagehide"],
+  [document, "visibilitychange"],
+]) {
+  target.addEventListener(event, () => {
+    if (event === "visibilitychange" && document.visibilityState !== "hidden") return;
+    clearTimeout(anchorTimer);
+    captureAnchor(activeKey ? files.get(activeKey) : null);
+    clearTimeout(sessionTimer);
+    saveSession();
   });
 }
 
@@ -1092,34 +1387,53 @@ el.filePicker.addEventListener("change", async () => {
 
 /* ------------------------------------------------------------------- find */
 
-function runFind(query) {
+/** The query the finder last actually ran, which is not always the one in the
+ *  box: the input is debounced, and a re-run can be triggered by a re-render. */
+let lastQuery = null;
+
+/**
+ * @param {string} query
+ * @param {{keepPosition?: boolean}} [options]  hold the reader on the match
+ *        they were on, for a re-run they didn't ask for
+ */
+function runFind(query, { keepPosition = false } = {}) {
   const file = activeKey ? files.get(activeKey) : null;
-  const { total, truncated } = finder.search(file?.bodyEl ?? null, query, {
+  const previous = keepPosition ? finder.index : 0;
+  const { total, shown, current, truncated } = finder.search(file?.bodyEl ?? null, query, {
     caseSensitive: prefs.findCase,
     wholeWord: prefs.findWord,
+    select: previous < 0 ? 0 : previous,
+    scroll: !keepPosition,
   });
+
+  /* The input handler's "same query, skip it" check compares against what the
+     finder actually ran, and this is the only place that runs it. Tracking it
+     at the keystroke instead meant closing the bar and retyping the same word
+     left highlights that didn't match the box. */
+  lastQuery = query;
 
   if (!query) el.findCount.textContent = "";
   else if (!total) el.findCount.textContent = "No results";
-  else if (truncated) el.findCount.textContent = `1 of ${finder.marks.length}+ (${total} total)`;
-  else el.findCount.textContent = `1 of ${total}`;
+  else el.findCount.textContent = countLabel(current || 1, shown, total, truncated);
 
   el.findBar.classList.toggle("no-results", Boolean(query) && total === 0);
   el.findBar.classList.toggle("truncated", Boolean(truncated));
-  if (truncated) {
-    el.findCount.title = `${total} matches found; the first ${finder.marks.length} are highlighted. Narrow the search to see the rest.`;
-  } else {
-    el.findCount.title = "";
-  }
+  el.findCount.title = truncated
+    ? `${total} matches found; the first ${shown} are highlighted. Narrow the search to see the rest.`
+    : "";
+}
+
+/* `shown` counts matches, not <mark> elements. A match that crosses inline
+   markup is several marks, so reporting mark count here would inflate the
+   total the moment a phrase spanned a bold word. */
+function countLabel(position, shown, total, truncated) {
+  return truncated ? `${position} of ${shown}+ (${total} total)` : `${position} of ${shown}`;
 }
 
 function stepFind(delta) {
   const position = finder.step(delta);
   if (!position) return;
-  const shown = finder.marks.length;
-  el.findCount.textContent = finder.truncated
-    ? `${position} of ${shown}+ (${finder.total} total)`
-    : `${position} of ${shown}`;
+  el.findCount.textContent = countLabel(position, finder.shown, finder.total, finder.truncated);
 }
 
 function applyFindToggles() {
@@ -1162,14 +1476,12 @@ function closeFind() {
    searches, each of which had to tear down the previous one first. */
 const FIND_DEBOUNCE_MS = 200;
 let findDebounce;
-let lastQuery = null;
 
 el.findInput.addEventListener("input", () => {
   clearTimeout(findDebounce);
   findDebounce = setTimeout(() => {
     const query = el.findInput.value;
     if (query === lastQuery) return;
-    lastQuery = query;
     runFind(query);
   }, FIND_DEBOUNCE_MS);
 });
@@ -1180,8 +1492,7 @@ el.findInput.addEventListener("keydown", (event) => {
     // Enter shouldn't have to wait out the debounce.
     if (el.findInput.value !== lastQuery) {
       clearTimeout(findDebounce);
-      lastQuery = el.findInput.value;
-      runFind(lastQuery);
+      runFind(el.findInput.value);
       return;
     }
     stepFind(event.shiftKey ? -1 : 1);

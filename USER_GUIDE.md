@@ -42,8 +42,20 @@ has keyboard focus.
 ## Picking up where you left off
 
 Close the app with files open and they come back next time you start it, in the
-same order, with the same tab in front — the way Sublime Text does.
+same order, with the same tab in front, **each one scrolled back to the
+paragraph you were reading** — the way Sublime Text does.
 
+- The position holds at any window size and any zoom level, and survives a full
+  shutdown or reboot. What's saved is which paragraph you were on, not how far
+  down the page you had scrolled, so resizing the window between sessions
+  doesn't throw it off.
+- Background tabs restore their position too, the moment you click them.
+- Scroll a file back to the top and it opens at the top next time — a document
+  you've finished with won't keep dropping you at the end of it.
+- If you **edited the file** while the app was closed, an exact position isn't
+  recoverable, so it lands on the nearest heading instead — or roughly the right
+  part of the document if that heading is gone too. Worst case it opens at the
+  top.
 - Only the tab you're looking at is read on startup. The others are real tabs
   straight away but load the instant you click them, so a big session doesn't
   slow the app down starting up.
@@ -64,6 +76,15 @@ same order, with the same tab in front — the way Sublime Text does.
   and `Shift+Enter` walk the matches; `F3` works too. The **Aa** and **ab**
   buttons in the find bar turn on match-case and whole-word, the same way
   Sublime Text and VS Code do, and both settings are remembered.
+
+  It searches the text as it appears on screen, so a phrase works even when part
+  of it is **bold**, a link, or `inline code`, and even when the line was
+  wrapped across two lines in the file. Type one space and it matches whatever
+  whitespace is really there. A phrase won't match across two paragraphs or two
+  table cells. Matches inside a collapsed `<details>` block open it as you step
+  onto them. Buttons and labels that belong to the app rather than your document
+  — the **Copy** button, a code block's language tag, the `#` beside a heading —
+  are never matched.
 - **Content width** — the button beside the theme picker cycles three modes,
   and the choice is remembered:
 

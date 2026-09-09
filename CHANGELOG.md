@@ -5,6 +5,182 @@
 > release line unless a section says otherwise; the Linux `.deb` has its own
 > line starting at 0.2.6 and hasn't picked up the fixes below yet.
 
+## 0.4.0
+
+Two things a reader notices, both fixed. Find now searches the document you can
+see instead of the DOM it happens to be built from, and closing the app no
+longer forgets where you were reading.
+
+No visual changes, no new keys, no new dependencies.
+
+---
+
+### Find searched the DOM, not the document
+
+Every version up to 0.3.0 matched inside one text node at a time. That sounds
+like an implementation detail and isn't: it means the string being searched was
+never the string on screen. Four separate complaints turned out to be the same
+bug wearing different hats.
+
+**Phrases broke on inline markup.** `the **bold** word` renders as one line of
+prose but is three text nodes. Searching `the bold word` matched nothing —
+neither did any phrase crossing a link, an emphasis, or inline code. Inside a
+syntax-highlighted code block it was worse: highlight.js wraps every token in
+its own `<span>`, so a fence is shredded into dozens of nodes and almost any
+multi-token query silently failed against text plainly visible in the pane.
+
+**Phrases broke on source line wrapping.** Markdown joins wrapped lines when it
+renders, but the newline stays in the text node. A paragraph written as
+
+```md
+left side
+right side
+```
+
+reads as one line and searching `side right` found nothing, because the
+document held `side\nright` and the query held `side right`.
+
+**Interface chrome was searchable.** Every fence carries a Copy button and a
+language label — `text` when the fence has none — and every heading a `#`
+anchor. All three are text in the DOM, so `copy` hit every code block in the
+file, `text` hit every unlabelled one, and `#` hit every heading. Real matches
+were buried in furniture.
+
+**Highlighting destroyed live highlights.** `highlightPending()` runs after the
+render and replaces the `innerHTML` of each code block it colours. Any `<mark>`
+inside one was detached along with it. If you searched while colour was still
+arriving — normal on a large document — the counter kept reporting its total
+while the highlights vanished from code blocks and <kbd>Enter</kbd> stopped
+moving, because it was stepping through nodes no longer in the document.
+
+**Fixed by** rewriting the search to work on a flattened, whitespace-normalised
+projection of the pane, with a per-character map back into the DOM.
+
+- Runs of whitespace — including newlines and NBSP — collapse to one space, on
+  both sides, so a typed space matches a wrapped source line.
+- A match is wrapped through the map: one `<mark>` per text node it crosses.
+  Splitting is applied back to front within each node, so an earlier offset is
+  never invalidated by a later edit.
+- Block elements contribute a newline to the projection, so a phrase still
+  cannot match across two paragraphs or two table cells.
+- Chrome subtrees (`.code-block-header`, `.copy-btn`, `.code-lang`,
+  `.heading-anchor`, `.callout-glyph`, and our own placeholder and error notes)
+  are pruned by the tree walker, taking their labels with them.
+- The search re-runs once highlighting finishes, holding the reader on the match
+  they were already on rather than snapping back to the first.
+
+Also in find:
+
+- A match inside a collapsed `<details>` opens it before scrolling. Previously
+  it was counted and marked, but `scrollIntoView` on a hidden element does
+  nothing, so stepping appeared to stall.
+- Counts report matches, not `<mark>` elements. A phrase spanning a bold word is
+  one match, not three.
+- Closing the bar and retyping the same query re-runs it. The "same query, skip
+  it" check was tracked at the keystroke rather than at the search, so after a
+  round trip the highlights could disagree with the box.
+
+`clear()` still restores the DOM byte-identically, split matches included, and
+the 2,000-mark ceiling and single-`normalize()`-per-parent batching from 0.3.0
+are unchanged.
+
+---
+
+### Reading position is restored
+
+Reopening the app put every tab back and every tab at the top. The tab list was
+being persisted; the scroll position wasn't, and the comment in the code said
+why — a pixel offset is meaningless once the layout it was measured under
+changes. Zoom, width mode, and images reflowing after load all invalidate it, so
+it had been deliberately dropped rather than shipped broken.
+
+The answer is to stop storing a measurement. `enhance()` now stamps a
+`data-block` index on every block element as it walks, nested ones included. The
+token stream is deterministic — the same file text always produces the same
+blocks in the same order — so "the 14th block" survives everything a pixel
+offset didn't, and restoring means finding that element and scrolling to it,
+computed against whatever the layout happens to be *now*.
+
+What gets stored per tab is a block index, how far into that block you were, the
+nearest heading's slug, a document-wide ratio, and the file's mtime. On reopen:
+
+| Rung | When it's used | Precision |
+|---|---|---|
+| Block index | mtime matches — the file is byte-identical | The paragraph you were on, at any width, zoom, DPI, or after a reboot |
+| Heading slug | File was edited; that block may mean something else now | The section you were in |
+| Ratio | No surviving heading either | The right part of the document |
+| Top | Nothing recognisable | Exactly what 0.3.0 did |
+
+Details that had to be right:
+
+- **Streaming.** The render appends chunk by chunk under a frame budget, so the
+  target block may not exist at first paint. The anchor is retried after each
+  chunk, using the element rungs only — falling back to a ratio mid-stream would
+  measure a document that is still growing and scroll somewhere visibly wrong.
+  The ratio rung is only reachable once the whole document is in.
+- **Lazy tabs.** Restored tabs are empty shells that read from disk when first
+  activated, so the anchor is consumed in `hydrate()` per tab, not once at
+  startup. Background tabs restore when you click them. It's taken once: a tab
+  that is later evicted and rebuilt restores from its live position instead.
+- **Live reload.** The in-memory scroll path used when a file changes on disk is
+  untouched, and the persisted anchor never applies to it. Nothing gets yanked
+  backwards after a reload.
+- **Late reflow.** A lazy image above the target sizing itself pushes the target
+  down, so the anchor re-applies a few times after first paint. Each re-apply is
+  abandoned the moment the reader does anything — keyed on real input (wheel,
+  key, mouse, touch), not on scroll events, which a restore fires itself.
+- **Power loss.** There is no exit hook to rely on, so capture runs on a 250ms
+  debounce while you read, plus on blur, `pagehide` and visibility change. A
+  hard power-off or a killed process costs about a second of reading.
+- **Storage is untrusted.** The session payload moves to `v: 2`, adding an
+  `anchors` map; a v1 payload from an older install still loads, just without
+  positions. Every field is validated independently, so a partially corrupt
+  anchor degrades down the ladder instead of being believed, and one with
+  nothing left to aim at is dropped rather than kept as a position of "top".
+
+Scrolling back to the top of a file clears its anchor, so a document you
+finished with opens at the top next time rather than at the end.
+
+Turning off reopen-on-startup (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>)
+still wipes the stored session, positions included.
+
+---
+
+### Internals
+
+- New `src/lib/anchor.js` holds the two pieces worth testing in isolation: the
+  binary search that decides which block you were on, and the validator for
+  stored anchors. Both are pure — the search takes a measure function rather
+  than reading the DOM — so they're covered without a layout engine, which jsdom
+  doesn't have.
+- The block search is a binary search on purpose. Each probe is a forced layout,
+  and a scan would cost one per block every time the reader stops scrolling. A
+  test asserts it stays under 16 probes on a 4,096-block document.
+- Test suite is 75 checks, up from 52. The 23 new ones cover each find bug
+  above, block-index stability between the streamed and one-shot render paths,
+  and the anchor validator against corrupt input.
+
+### Not done
+
+- **Sub-paragraph precision.** You land at the top of the paragraph you were in,
+  not the exact word. Closing that gap needs character-offset anchoring
+  (EPUB-style); a paragraph is rarely taller than a screen, so it isn't worth
+  the complexity yet.
+- **Restoring into a file that changed.** Unfixable in principle rather than
+  unfixed: a bookmark into a rewritten page has no correct answer. It degrades
+  down the ladder above.
+- **Regex or fuzzy search.** Still a literal substring match, now over the right
+  string.
+
+### Verification
+
+`npm test` (75 checks) and `npm run test:boot` pass against `npm run build`. The
+Rust side is unchanged in this release and was **not compiled** during
+development — run `npm run tauri:build` on Windows first. The Linux `.deb` line
+is still at 0.2.6 and does not include anything above.
+
+---
+
 ## 0.3.0
 
 A correctness and performance release. Nothing about how the app looks or which

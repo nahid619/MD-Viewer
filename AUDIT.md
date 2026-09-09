@@ -190,3 +190,89 @@ that was the whole point of the project — but rebuilt the visual system:
 - Heading `id`s can repeat across tabs, since all open documents live in the
   same DOM. Every lookup is scoped to its own pane, so this is inert, but it's
   worth knowing before you add anything that uses `getElementById`.
+
+---
+
+# Addendum — 0.3.0 → 0.4.0
+
+The review above is the 0.1.0 → 0.2.0 pass and is kept as written. Two of its
+conclusions have since been overtaken by the code, which is worth flagging
+before anyone reads it as current:
+
+- **"Session restore — deliberately didn't do."** It exists. Tabs have been
+  restored since 0.3.0, and as of 0.4.0 so is the reading position in each.
+- **`take_launch_file`** is `take_launch_files` (plural) now; multiple paths on
+  the command line are handled.
+
+## Bugs found in the 0.4.0 pass
+
+Everything here was found by reading the shipped 0.3.0 code, and each has a
+regression test.
+
+### Find searched the DOM rather than the rendered text — *four bugs, one cause*
+
+`Finder.search()` matched within one text node at a time, so the string being
+searched was never the string on screen:
+
+1. Any phrase crossing inline markup (`**bold**`, `` `code` ``, a link) could
+   not match. Inside a highlighted fence, where every token is its own `<span>`,
+   nearly all multi-token queries failed.
+2. A phrase crossing a wrapped source line could not match: the rendered line
+   reads as one line but the text node still holds the newline.
+3. Chrome was searchable — the fence language label, the Copy button, the `#`
+   heading anchor — so `text` and `copy` matched every code block.
+4. `highlightPending()` rewrites each code block's `innerHTML` after the render,
+   detaching any `<mark>` inside it. Searching during that window left a live
+   match count over vanished highlights and a dead <kbd>Enter</kbd>.
+
+**Fixed:** a flattened, whitespace-normalised projection of the pane with a
+per-character map back into the DOM; matches wrapped through the map, one
+`<mark>` per text node crossed; block elements as boundaries; chrome subtrees
+pruned; and a position-preserving re-run once highlighting completes.
+
+### Matches inside a collapsed `<details>` were unreachable
+
+Counted and marked, but `scrollIntoView` on a hidden element is a no-op, so
+stepping through hits appeared to stall. **Fixed:** ancestors are opened first.
+
+### The match counter counted marks, not matches
+
+Harmless until a match could span several nodes, which it now can. **Fixed:**
+matches are grouped; `shown` counts groups.
+
+### A closed-and-reopened find bar could show stale highlights
+
+The "same query, skip it" guard was tracked at the keystroke rather than at the
+search, so after `closeFind()` cleared the marks the guard could suppress the
+re-run and leave the highlights disagreeing with the box. **Fixed:** the guard
+tracks what the finder actually last ran.
+
+### Reading position was not persisted — *by design, and the design was right*
+
+Not a defect in itself: the code stored a pixel offset, correctly identified it
+as fragile against zoom, width mode and post-load reflow, and dropped it. The
+gap was that no content-addressed replacement was built. **Fixed:** a
+`data-block` index (deterministic, since the token stream is) with heading-slug
+and ratio fallbacks, gated on mtime, retried across the chunked render, consumed
+per tab at hydration, and re-applied after late reflow until the reader touches
+something.
+
+Note that nothing persisted on scroll before this: session writes were triggered
+by tab mount, close and activate only, and there is no exit hook — so the
+power-off case needed a debounced write that did not previously exist.
+
+## Deliberately not done
+
+- **Character-offset (EPUB CFI-style) precision within a block.** Lands you at
+  the top of the right paragraph instead of the exact word. A paragraph is
+  rarely taller than a screen; the complexity isn't earned yet.
+- **Regex or fuzzy find.** Still a literal substring match — now over the right
+  string.
+- **Cross-tab search.** Find remains scoped to the active pane.
+
+## Verification status
+
+Frontend: 75 checks (`npm test`), a clean `npm run build`, and the no-Tauri
+`npm run test:boot`. The Rust side is unchanged in 0.4.0 and was again **not
+compiled** during this pass — no MSVC toolchain in the review environment — so
+`npm run tauri:build` on Windows is still the first thing to run.

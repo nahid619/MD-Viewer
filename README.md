@@ -18,12 +18,12 @@ megabytes instead of several hundred.
 
 | Platform | File | Version |
 |---|---|---|
-| Windows 10 / 11 | `MD-Viewer_0.3.0_x64-setup.exe` | 0.3.0 |
+| Windows 10 / 11 | `MD-Viewer_0.4.0_x64-setup.exe` | 0.4.0 |
 | Debian / Ubuntu (amd64) | `MD-Viewer_0.2.6_amd64.deb` | 0.2.6 |
 
 > **Why two version numbers?** Windows and Linux are packaged and versioned
 > independently right now — the `.deb` was built from an earlier snapshot and
-> hasn't caught up to the Windows 0.3.0 layout/performance fixes yet (see
+> hasn't caught up to the Windows 0.4.0 fixes yet (see
 > [CHANGELOG.md](CHANGELOG.md)). Each platform's badge/version reflects what's
 > actually in that download, not a shared release number. Each platform also
 > has its own release notes on the [Releases page](https://github.com/nahid619/md-viewer/releases).
@@ -62,7 +62,10 @@ If you find this useful, a ⭐ on the repo genuinely helps other people find it.
 - **Dark and light themes** — high-contrast, editor-style rendering
 - **Syntax-highlighted code blocks** — ~19 languages via highlight.js
 - **Live outline** — jump between headings
-- **In-document search** — <kbd>Ctrl</kbd>+<kbd>F</kbd>
+- **Picks up where you left off** — reopen the app and every tab is back at the
+  paragraph you were reading, at any window size or zoom, even after a reboot
+- **In-document search** — <kbd>Ctrl</kbd>+<kbd>F</kbd>, matching the rendered
+  text, so phrases spanning **bold**, links or `code` are found
 - **Live reload** — edits made in VS Code or any other editor appear
   automatically
 - **GitHub Flavored Markdown** — tables, task lists, callouts, fenced code

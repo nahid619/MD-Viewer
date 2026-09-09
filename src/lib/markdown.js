@@ -259,6 +259,27 @@ export function renderChunk(doc, index) {
 /* --------------------------------------------------- single-pass DOM fixup */
 
 /**
+ * Elements that get a `data-block` index — the stable identity a restored
+ * reading position points at.
+ *
+ * The token stream is deterministic: the same file text always produces the
+ * same blocks in the same order, whatever the window width, zoom level or DPI
+ * happens to be. So "the 14th block" survives everything a pixel offset didn't,
+ * and restoring means scrolling to a real element rather than replaying a
+ * measurement taken under conditions that no longer hold.
+ *
+ * Nested blocks are stamped too (a `li` inside a `ul`, a `p` inside a
+ * blockquote), which is what takes the precision from "the right section" to
+ * "the right paragraph".
+ */
+const BLOCK_TAGS = new Set([
+  "address", "article", "aside", "blockquote", "caption", "dd", "details",
+  "div", "dl", "dt", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4",
+  "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+  "summary", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+]);
+
+/**
  * Sanitize and enhance a freshly parsed subtree in one traversal.
  *
  * v0.2.6 walked the tree once for sanitising and then ran four separate
@@ -268,14 +289,17 @@ export function renderChunk(doc, index) {
  *
  * @param {ParentNode} root       container holding the chunk's nodes
  * @param {object} doc            the parseDocument() result
- * @param {{headingCursor: number}} cursor  mutable, carried across chunks so
- *                                          slugs stay in document order
+ * @param {{headingCursor: number, blockCursor?: number}} cursor  mutable,
+ *        carried across chunks so slugs and block indices stay in document
+ *        order
  */
 export function enhance(root, doc, cursor) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
   const doomed = [];
   const headings = [];
   const tables = [];
+  // The one-shot renderer and the test harness pass a cursor without this.
+  if (typeof cursor.blockCursor !== "number") cursor.blockCursor = 0;
 
   while (walker.nextNode()) {
     const el = walker.currentNode;
@@ -286,6 +310,9 @@ export function enhance(root, doc, cursor) {
     }
 
     const name = localName(el);
+
+    // Stamped before the per-kind branches below, every one of which continues.
+    if (BLOCK_TAGS.has(name)) el.dataset.block = String(cursor.blockCursor++);
 
     if (name.length === 2 && name[0] === "h" && name[1] >= "1" && name[1] <= "6") {
       headings.push(el);

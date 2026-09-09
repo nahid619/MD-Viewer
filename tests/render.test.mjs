@@ -27,6 +27,7 @@ const { renderMarkdown, parseDocument, renderChunk, enhance } = await import("..
 const hl = await import("../src/lib/highlight.js");
 const { Finder, MARK_LIMIT } = await import("../src/lib/find.js");
 const paths = await import("../src/lib/paths.js");
+const anchors = await import("../src/lib/anchor.js");
 
 const render = (src, file = "C:\\docs\\note.md") => {
   const { fragment, headings, words } = renderMarkdown(src, file);
@@ -421,6 +422,260 @@ t("markdown detection still rejects lookalikes", () => {
   assert.equal(paths.isMarkdownPath("notes.md.txt"), false);
   assert.equal(paths.isMarkdownPath("NOTES.MARKDOWN"), true);
   assert.equal(paths.isMarkdownPath("a.mkd?v=2"), true);
+});
+
+/* =====================================================================
+   v0.4.0 regressions — the search rewrite and the restored reading
+   position.
+   ===================================================================== */
+
+/* --- find: what the reader sees is what gets searched ------------------- */
+t("a phrase matches across inline markup", () => {
+  // Three text nodes. Every version up to 0.3.0 searched them separately and
+  // so found nothing at all.
+  const { host } = render("the **bold** word here\n");
+  const f = new Finder();
+  const r = f.search(host, "the bold word");
+  assert.equal(r.total, 1, "phrase spanning <strong> not found");
+  assert.equal(r.shown, 1);
+  // One match, but it crosses two element boundaries, so three marks.
+  assert.equal(host.querySelectorAll("mark").length, 3);
+});
+
+t("a phrase matches across inline code", () => {
+  const { host } = render("run `npm test` now\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "run npm test now").total, 1);
+});
+
+t("a typed space matches a wrapped source line", () => {
+  // Markdown joins these two lines when rendering, but the newline stays in
+  // the text node — so "side right" used to miss.
+  const { host } = render("left side\nright side\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "side right").total, 1);
+});
+
+t("a non-breaking space matches a typed space", () => {
+  const { host } = render("alpha\u00a0beta\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "alpha beta").total, 1);
+});
+
+t("repeated spaces in the query collapse like the document", () => {
+  const { host } = render("alpha    beta\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "alpha   beta").total, 1);
+});
+
+t("a multi-node match is restored exactly on clear", () => {
+  const { host } = render("the **bold** word and the *slanted* word\n");
+  const before = host.innerHTML;
+  const f = new Finder();
+  assert.equal(f.search(host, "the bold word").total, 1);
+  f.clear();
+  assert.equal(host.innerHTML, before, "DOM not restored after a split match");
+});
+
+t("interface chrome is not searchable", () => {
+  // Every fence carries a Copy button and a language label ("text" when it has
+  // none), and every heading a "#" anchor. All three were matchable, so `copy`
+  // and `text` hit every code block in the document.
+  const { host } = render("# Title\n\n```\nhello\n```\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "copy").total, 0, "Copy button matched");
+  f.clear();
+  assert.equal(f.search(host, "text").total, 0, "fence language label matched");
+  f.clear();
+  assert.equal(f.search(host, "#").total, 0, "heading anchor matched");
+  f.clear();
+  // The document's own words still match.
+  assert.equal(f.search(host, "hello").total, 1);
+});
+
+t("a phrase does not match across a block boundary", () => {
+  const paras = render("alpha\n\nbeta\n");
+  const f = new Finder();
+  assert.equal(f.search(paras.host, "alpha beta").total, 0);
+  f.clear();
+
+  const table = render("| a | b |\n|---|---|\n| x | y |\n");
+  assert.equal(f.search(table.host, "x y").total, 0);
+});
+
+t("whole-word and match-case survive a split match", () => {
+  const { host } = render("the **Cat** sat\n");
+  const f = new Finder();
+  assert.equal(f.search(host, "the Cat", { caseSensitive: true }).total, 1);
+  f.clear();
+  assert.equal(f.search(host, "the cat", { caseSensitive: true }).total, 0);
+  f.clear();
+  assert.equal(f.search(host, "cat", { wholeWord: true }).total, 1);
+  f.clear();
+  assert.equal(f.search(host, "ca", { wholeWord: true }).total, 0);
+});
+
+t("counts report matches, not marks", () => {
+  // Two matches, each split by <strong>, is 2 — not the 6 marks it draws.
+  const { host } = render("the **bold** word, then the **bold** word\n");
+  const f = new Finder();
+  const r = f.search(host, "the bold word");
+  assert.equal(r.total, 2);
+  assert.equal(f.shown, 2);
+  assert.equal(f.groups.length, 2);
+  assert.ok(host.querySelectorAll("mark").length > 2);
+});
+
+t("stepping cycles matches and holds position on a re-run", () => {
+  const { host } = render("alpha beta alpha gamma alpha\n");
+  const f = new Finder();
+  f.search(host, "alpha");
+  assert.equal(f.step(1), 2);
+  assert.equal(f.step(1), 3);
+  assert.equal(f.step(1), 1, "did not wrap round");
+
+  // This is what happens when deferred syntax highlighting rewrites a code
+  // block underneath an active search: re-run, but stay put.
+  f.step(1);
+  f.step(1);
+  const at = f.index;
+  f.search(host, "alpha", { select: at, scroll: false });
+  assert.equal(f.index, at, "re-run lost the reader's position");
+});
+
+t("a match inside a collapsed <details> is revealed", () => {
+  const { host } = render("<details><summary>More</summary>\n\nhidden treasure\n\n</details>\n");
+  const details = host.querySelector("details");
+  assert.ok(details, "no <details> rendered");
+  assert.equal(details.open, false);
+  const f = new Finder();
+  assert.equal(f.search(host, "hidden treasure").total, 1);
+  assert.equal(details.open, true, "stepping to the match left it collapsed");
+});
+
+/* --- reading position: block stamping ----------------------------------- */
+t("blocks are stamped in document order, without gaps", () => {
+  const { host } = render("# Title\n\nOne\n\n- a\n- b\n\nTwo\n");
+  const blocks = [...host.querySelectorAll("[data-block]")];
+  assert.ok(blocks.length >= 6, `expected several blocks, got ${blocks.length}`);
+  const indices = blocks.map((b) => Number(b.dataset.block));
+  assert.deepEqual(indices, [...indices].sort((a, b) => a - b), "not in document order");
+  assert.equal(new Set(indices).size, indices.length, "duplicate index");
+  assert.deepEqual(indices, indices.map((_, i) => i), "indices are not contiguous");
+});
+
+t("nested blocks are stamped too, so precision is per paragraph", () => {
+  const { host } = render("- first item\n- second item\n");
+  const items = [...host.querySelectorAll("li[data-block]")];
+  assert.equal(items.length, 2, "list items carry no anchor of their own");
+});
+
+t("block indices agree between chunked and one-shot rendering", () => {
+  // The anchor is only stable because these two paths number blocks
+  // identically — the streamed render carries its cursor across chunks.
+  const src = Array.from(
+    { length: 40 },
+    (_, i) => `## Section ${i}\n\nProse ${i}.\n\n- a\n- b\n`,
+  ).join("\n");
+
+  const oneShot = [...render(src).host.querySelectorAll("[data-block]")].map(
+    (b) => `${b.tagName}:${b.dataset.block}`,
+  );
+
+  const doc = parseDocument(src, "C:\\docs\\note.md", { chunkSize: 20 });
+  assert.ok(doc.chunks.length > 3, `expected several chunks, got ${doc.chunks.length}`);
+  const streamed = document.createElement("div");
+  const cursor = { headingCursor: 0 };
+  for (let i = 0; i < doc.chunks.length; i++) {
+    const holder = document.createElement("div");
+    holder.innerHTML = renderChunk(doc, i);
+    enhance(holder, doc, cursor);
+    while (holder.firstChild) streamed.appendChild(holder.firstChild);
+  }
+  const chunked = [...streamed.querySelectorAll("[data-block]")].map(
+    (b) => `${b.tagName}:${b.dataset.block}`,
+  );
+
+  assert.deepEqual(chunked, oneShot);
+});
+
+/* --- reading position: which block were you on? ------------------------- */
+t("the block search takes the last one at or above the target", () => {
+  // Stand-in for layout: block i starts at i * 100.
+  const tops = [0, 100, 200, 300, 400];
+  const measure = (i) => tops[i];
+  assert.equal(anchors.blockAtTop(measure, tops.length, 0), 0);
+  assert.equal(anchors.blockAtTop(measure, tops.length, 250), 2);
+  assert.equal(anchors.blockAtTop(measure, tops.length, 300), 3);
+  assert.equal(anchors.blockAtTop(measure, tops.length, 99999), 4);
+});
+
+t("ties resolve to the deepest block", () => {
+  // A <ul>, its <li> and the <li>'s text all start at the same offset; the
+  // innermost is the one worth anchoring to.
+  const tops = [0, 200, 200, 200, 400];
+  assert.equal(anchors.blockAtTop((i) => tops[i], tops.length, 200), 3);
+});
+
+t("the block search is O(log n), not O(n)", () => {
+  // Not a performance assertion — a guard that it never degrades into a scan.
+  // Each probe is a forced layout, so a 4,000-block document must not cost
+  // 4,000 of them every time the reader stops scrolling.
+  let probes = 0;
+  const count = 4096;
+  anchors.blockAtTop((i) => {
+    probes++;
+    return i * 20;
+  }, count, 50_000);
+  assert.ok(probes <= 16, `${probes} probes for ${count} blocks`);
+});
+
+t("no block above the target reports -1", () => {
+  assert.equal(anchors.blockAtTop(() => 500, 3, 0), -1);
+  assert.equal(anchors.blockAtTop(() => 0, 0, 100), -1);
+});
+
+/* --- reading position: stored anchors are untrusted --------------------- */
+t("a valid anchor round-trips", () => {
+  const out = anchors.readAnchors({ "c:/a.md": { b: 14, f: 0.5, s: "intro", r: 0.3, m: 1234 } });
+  assert.deepEqual(out["c:/a.md"], { b: 14, f: 0.5, s: "intro", r: 0.3, m: 1234 });
+});
+
+t("corrupt anchors degrade instead of being trusted", () => {
+  const out = anchors.readAnchors({
+    "a.md": { b: "14", f: 2, s: 42, r: -1, m: "x" }, // every field wrong
+    "b.md": { b: -3, s: "still-here" }, // bad index, good slug
+    "c.md": { r: 0.5 }, // ratio only
+    "d.md": { f: 0.5 }, // nothing to aim at
+    "e.md": null,
+    "f.md": "nope",
+    "g.md": [],
+  });
+
+  assert.equal(out["a.md"], undefined, "an all-junk anchor was kept");
+  assert.deepEqual(out["b.md"], { b: null, f: 0, s: "still-here", r: 0, m: 0 });
+  assert.deepEqual(out["c.md"], { b: null, f: 0, s: null, r: 0.5, m: 0 });
+  assert.equal(out["d.md"], undefined, "a positionless anchor was kept");
+  assert.equal(out["e.md"], undefined);
+  assert.equal(out["f.md"], undefined);
+  assert.equal(out["g.md"], undefined);
+});
+
+t("fractions clamp and oversized slugs are dropped", () => {
+  const out = anchors.readAnchors({
+    "a.md": { b: 1, f: 1.4, r: 9 },
+    "b.md": { b: 2, s: "x".repeat(500) },
+  });
+  assert.equal(out["a.md"].f, 1);
+  assert.equal(out["a.md"].r, 1);
+  assert.equal(out["b.md"].s, null, "a 500-char slug reached the selector");
+});
+
+t("a missing or malformed anchor map is not fatal", () => {
+  assert.deepEqual(anchors.readAnchors(undefined), {});
+  assert.deepEqual(anchors.readAnchors(null), {});
+  assert.deepEqual(anchors.readAnchors("nope"), {});
+  assert.deepEqual(anchors.readAnchors([1, 2, 3]), {});
 });
 
 let failed = 0;

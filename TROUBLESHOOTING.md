@@ -199,6 +199,49 @@ cargo clean
 
 ---
 
+## `failed to read plugin permissions` / `The system cannot find the path specified. (os error 3)`
+
+The build script fails immediately, before compiling anything of ours, with a
+path under `target\release\build\tauri-<hash>\out\permissions\...`.
+
+**Read the path in the error carefully.** If it doesn't match where the project
+actually lives, that's the whole problem:
+
+```
+cargo:rerun-if-changed=D:\Projects\MD viewer\md-viewer\src-tauri\tauri.conf.json   <- correct
+failed to read file '\\?\D:\MD viewer\md-viewer\src-tauri\target\...'            <- stale
+```
+
+The `tauri` crate generates its ACL permission files into `target/` and records
+the **absolute** path to them. Move, copy, restore or sync the project folder
+with `target/` inside it and that path no longer resolves. Two things make it
+worse on Windows: the generated filenames contain `:`, which many copy and
+archive tools silently mangle or drop, and the paths are long enough to hit the
+260-character limit on their own.
+
+It surfaces at a confusing moment, because `build.rs` only re-runs when Cargo
+thinks the crate changed. A project that was moved months ago builds fine from
+cache until the first edit to `Cargo.toml` — a version bump, a new dependency —
+at which point the build script runs and goes looking in the old location.
+
+**Fix:**
+
+```
+cd src-tauri
+cargo clean
+```
+
+Then build again. It's a full recompile — around 400 crates, several minutes,
+and it will appear to stall on `tauri` and the `windows-*` crates. That's
+expected. Deleting `src-tauri\target` in Explorer does the same job faster.
+
+**Avoid it:** never copy, zip or sync `src-tauri\target`. `.gitignore` already
+excludes it, so cloning is safe; it's manual copies, backups and cloud-sync
+clients that break it. Prefer a project path without spaces, too — Tauri has had
+a run of path-handling bugs and spaces are the usual trigger.
+
+---
+
 ## The window looked unstyled, Ctrl+O did nothing, drop did nothing
 
 This was a frontend bug, now fixed. It appeared whenever the page was opened in
