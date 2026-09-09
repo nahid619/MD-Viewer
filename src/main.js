@@ -161,6 +161,8 @@ function cycleWidth() {
   prefs.width = WIDTHS[(WIDTHS.indexOf(prefs.width) + 1) % WIDTHS.length];
   savePrefs();
   applyWidth();
+  // Changing the measure is the largest reflow the app can cause.
+  reapplyAfterReflow();
   toast(WIDTH_LABELS[prefs.width]);
 }
 
@@ -267,6 +269,19 @@ function loadSession() {
   }
 }
 
+/* Deleted in the 0.4.0 pass while the session payload was being reworked, but
+   both call sites survived — the Ctrl+Shift+R toggle and the startup fallback
+   for a session that fails to load. Each threw a ReferenceError instead of
+   doing its job, which meant the documented way to turn the feature off was
+   broken and a corrupt session could not clear itself. */
+function clearSession() {
+  try {
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
 /**
  * Rebuild last run's tabs. Only the front tab is read from disk here; the rest
  * are empty shells that hydrate the first time they're activated, so cold
@@ -328,6 +343,20 @@ function contentTop(pane, node) {
 }
 
 /**
+ * Whether `pane` can be measured at all.
+ *
+ * An inactive pane is `display: none`, and an element with no layout box has no
+ * scroll state to report: `scrollTop`, `scrollHeight`, `clientHeight` and every
+ * `getBoundingClientRect()` read back as 0. Those zeros are indistinguishable
+ * from a real "scrolled to the top of a short document", so a measurement taken
+ * here has to be refused rather than believed — believing it is what silently
+ * deleted the reading position of every backgrounded tab.
+ */
+function isMeasurable(pane) {
+  return Boolean(pane) && pane.clientHeight > 0;
+}
+
+/**
  * Record where `file` is being read, in memory. Callers persist it separately.
  *
  * @param {OpenFile|null|undefined} file
@@ -335,6 +364,10 @@ function contentTop(pane, node) {
 function captureAnchor(file) {
   if (!file || file.virtual || file.error || !file.rendered || restoring) return;
   const pane = file.paneEl;
+
+  /* Nothing to learn from a hidden pane, and a wrong answer available: keep
+     whatever was captured while it was on screen. */
+  if (!isMeasurable(pane)) return;
 
   // Scrolled back to the top: forget the position rather than storing one, so
   // reopening the file opens it at the top like it would the first time.
@@ -346,6 +379,18 @@ function captureAnchor(file) {
   const scrollable = pane.scrollHeight - pane.clientHeight;
   const ratio = scrollable > 8 ? clamp(pane.scrollTop / scrollable, 0, 1) : 0;
   const blocks = file.bodyEl.querySelectorAll("[data-block]");
+
+  /* Every block reporting the same top means the pane's boxes are not being
+     laid out at all — a minimised window, or a WebView the compositor has
+     stopped measuring. getBoundingClientRect() returns zeros there, so every
+     block measures identically and blockAtTop() answers with the *last* one.
+     Storing that anchor is how a capture taken while minimised sends the reader
+     to the end of the document on the next restore. Two rect reads to rule it
+     out. */
+  if (blocks.length > 1 && contentTop(pane, blocks[blocks.length - 1]) <= contentTop(pane, blocks[0])) {
+    return;
+  }
+
   const at = blockAtTop((i) => contentTop(pane, blocks[i]), blocks.length, pane.scrollTop);
 
   if (at === -1) {
@@ -468,6 +513,69 @@ function settleAnchor(file, anchor, trustBlock) {
   setTimeout(() => file.bodyEl.removeEventListener("load", onLoad, { capture: true }), 2000);
 }
 
+/**
+ * Put an already-rendered pane back where the reader left it.
+ *
+ * This used to be left to the WebView. Chromium stashes the scroll offset of an
+ * element it is about to hide and reapplies it when the layout box comes back,
+ * so switching between tabs whose DOM is still intact appeared to work with no
+ * code at all. That is one engine's implementation detail, it is silently
+ * untrue the moment anything replaces the pane's contents, and it left the app
+ * with two different restore mechanisms depending on whether a tab happened to
+ * be inside the LIVE_TABS window. `file.anchor` is the value this app owns, so
+ * every path now goes through it.
+ *
+ * A null anchor means the reader was at the top when they left, which is where
+ * a freshly shown pane already is.
+ */
+function restorePosition(file) {
+  if (!file || file.virtual || file.error || !file.rendered || !file.anchor) return;
+  if (!isMeasurable(file.paneEl)) return;
+  /* The lock belongs to the previous visit. Coming back is a fresh restore. */
+  file.anchorLocked = false;
+  if (applyAnchor(file, file.anchor, { trustBlock: true })) syncProgress();
+}
+
+/* ------------------------------------------------- layout changes underneath
+
+   A scroll offset is an absolute pixel value, and every claim this app makes
+   about being immune to zoom and width assumed the anchor would be re-applied
+   when the layout moved. Nothing was doing that: the anchor was consulted only
+   when a pane was built. So maximising the window reflowed a long document
+   shorter, the engine clamped the now-too-large offset to the new maximum, and
+   the reader was dumped at the end of the file. */
+
+let reflowTimer;
+
+/**
+ * Put the reader back on the same paragraph after the layout changes under
+ * them — resizing or maximising the window, zooming, or switching width mode.
+ */
+function reapplyAfterReflow() {
+  const file = activeKey ? files.get(activeKey) : null;
+  if (!file || !file.rendered || file.error || file.virtual || !file.anchor) return;
+
+  /* The reflow has already happened by the time we hear about it, so anything
+     measured now describes the clamped position rather than the reading
+     position. Cancel the capture the clamp's own scroll event just queued — it
+     would overwrite a good anchor with the damage. */
+  clearTimeout(anchorTimer);
+
+  clearTimeout(reflowTimer);
+  reflowTimer = setTimeout(() => {
+    // Dragging a window edge fires this continuously; only the last one counts,
+    // and only if the same tab is still in front.
+    const current = activeKey ? files.get(activeKey) : null;
+    if (current !== file || !file.anchor) return;
+    if (applyAnchor(file, file.anchor, { trustBlock: true })) {
+      syncProgress();
+      markOutlineActive(currentHeadingSlug(file));
+    }
+  }, 120);
+}
+
+window.addEventListener("resize", reapplyAfterReflow);
+
 /* ------------------------------------------------------------------ toasts */
 
 let toastTimer;
@@ -561,7 +669,13 @@ function syncProgress() {
 
 function markOutlineActive(slug) {
   for (const item of el.outlineList.children) {
-    item.classList?.toggle("active", item.dataset?.slug === slug);
+    const isActive = Boolean(slug) && item.dataset?.slug === slug;
+    item.classList?.toggle("active", isActive);
+    /* An outline long enough to scroll would otherwise mark an entry that is
+       nowhere on screen, which reads as "no entry is marked". `nearest` moves
+       the list only when the entry is actually out of view, and only the list —
+       the shell has no scroll container of its own to drag sideways. */
+    if (isActive) item.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 }
 
@@ -573,6 +687,27 @@ function markOutlineActive(slug) {
  * keep the set of headings currently above the line and take the last one in
  * document order.
  */
+/**
+ * The heading the reader is currently under, measured rather than assumed.
+ *
+ * The observer below only fires when a heading crosses its band. Sitting in the
+ * middle of a long section — or at the end of the document, past the last
+ * heading — no heading is in the band, so the observer has nothing to say and
+ * whatever was marked last stays marked. Seeding that with `headings[0]` was
+ * only correct for a document opened at the top, which stopped being the normal
+ * case the moment reading positions were restored.
+ */
+function currentHeadingSlug(file) {
+  const pane = file.paneEl;
+  const nodes = file.bodyEl.querySelectorAll("[data-slug]");
+  if (!nodes.length) return null;
+  if (!isMeasurable(pane)) return file.headings[0]?.slug ?? null;
+  // +72 matches the observer's top rootMargin, so both halves agree on where
+  // "the heading you are under" begins.
+  const at = blockAtTop((i) => contentTop(pane, nodes[i]), nodes.length, pane.scrollTop + 72);
+  return nodes[at === -1 ? 0 : at].dataset.slug ?? null;
+}
+
 function attachOutlineObserver(file) {
   detachOutlineObserver(file);
   if (typeof IntersectionObserver !== "function" || !file.headings.length) return;
@@ -610,8 +745,9 @@ function attachOutlineObserver(file) {
 
   for (const heading of file.bodyEl.querySelectorAll("[data-slug]")) observer.observe(heading);
   file.observer = observer;
-  // Until the first callback lands, the reader is by definition at the top.
-  markOutlineActive(file.headings[0].slug);
+  /* Seed from where the pane actually is. The observer corrects this only when
+     a heading crosses its band, so a wrong seed can survive indefinitely. */
+  markOutlineActive(currentHeadingSlug(file));
 }
 
 function detachOutlineObserver(file) {
@@ -642,9 +778,14 @@ function evictStaleTabs() {
     if (!file || file.virtual || !file.raw) continue;
     cancelRender(file);
     detachOutlineObserver(file);
-    file.scrollTop = file.paneEl.scrollTop;
-    // Last chance: once the DOM is gone there is nothing left to measure.
-    captureAnchor(file);
+    /* Nothing is measured here, deliberately. Eviction only ever targets a tab
+       that is not active, so by this point the pane is `display: none` and
+       every measurement on it reads 0. setActive() already recorded both the
+       offset and the anchor while the pane was still on screen; re-reading them
+       here overwrote good values with zeros — `file.scrollTop` became 0, and
+       captureAnchor() read the 0 scrollTop as "reader is at the top" and set
+       `file.anchor = null`. That is what sent every evicted tab back to the top
+       of the document, in this session and in the next one. */
     file.bodyEl.replaceChildren();
     file.rendered = false;
   }
@@ -653,7 +794,12 @@ function evictStaleTabs() {
 function setActive(key, { focusTab = false } = {}) {
   if (!files.has(key)) return;
   const previous = activeKey ? files.get(activeKey) : null;
-  if (previous && previous !== files.get(key)) {
+  /* setActive() is also called on the tab that is already in front — clicking
+     its own tab, or re-opening a file that is already open. Neither capture nor
+     restore may run in that case: there is nothing to save, and re-applying the
+     anchor would drag the reader away from where they are right now. */
+  const switching = previous !== files.get(key);
+  if (previous && switching) {
     previous.scrollTop = previous.paneEl.scrollTop;
     // The debounce may not have fired yet; don't lose the last flick of scroll.
     clearTimeout(anchorTimer);
@@ -688,6 +834,9 @@ function setActive(key, { focusTab = false } = {}) {
   if (!file.loaded) hydrate(key);
   else if (!file.rendered && file.raw !== null) rehydrate(file);
   else {
+    // DOM intact — nothing to rebuild, but the reading position still has to be
+    // put back explicitly rather than left to the engine. See restorePosition().
+    if (switching) restorePosition(file);
     attachOutlineObserver(file);
     if (finder.query) runFind(el.findInput.value);
   }
@@ -1523,6 +1672,8 @@ function setZoom(value) {
   prefs.zoom = Math.min(2, Math.max(0.7, Math.round(value * 100) / 100));
   savePrefs();
   applyZoom();
+  // Zoom reflows the document; hold the reader's paragraph across it.
+  reapplyAfterReflow();
   toast(`Zoom ${Math.round(prefs.zoom * 100)}%`);
 }
 

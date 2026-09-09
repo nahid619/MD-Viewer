@@ -52,6 +52,34 @@ If you find this useful, a ⭐ on the repo genuinely helps other people find it.
 
 ---
 
+## What's new in 0.4.0
+
+Two things a reader notices. No visual changes, no new keyboard shortcuts, no
+new dependencies, no change to install size or startup time.
+
+**Reopen where you left off.** Close the app halfway through a document — or
+shut the machine down — and reopening it puts you back at that paragraph rather
+than at the top. It holds at any window size, any zoom level and after a reboot,
+because what gets saved is *which paragraph* you were on rather than how many
+pixels down you had scrolled. Every tab restores its own position, background
+tabs included. Scroll a file back to the top and it opens at the top next time.
+If the file was edited while the app was closed, it lands on the nearest heading
+instead.
+
+**Find searches what you can see.** <kbd>Ctrl</kbd>+<kbd>F</kbd> was matching the
+page's internal structure rather than the rendered text, which showed up as
+several unrelated-looking glitches: phrases containing **bold**, links or `code`
+found nothing, phrases inside syntax-highlighted code blocks found nothing,
+phrases split across a wrapped source line found nothing, and `copy` and `text`
+matched every code block because the Copy button and the language label were
+being searched as document content. All of it was one bug, and it's fixed.
+
+Full detail, including why the earlier pixel-offset approach was removed rather
+than kept, is in [CHANGELOG.md](CHANGELOG.md); the user-facing version is in
+[RELEASE_NOTES.md](RELEASE_NOTES.md).
+
+---
+
 ## Features
 
 - **Tabbed** — open many documents in one window
@@ -60,7 +88,9 @@ If you find this useful, a ⭐ on the repo genuinely helps other people find it.
 - **Single instance** — a second file opens as a new tab in the *existing*
   window, whatever folder it came from
 - **Dark and light themes** — high-contrast, editor-style rendering
-- **Syntax-highlighted code blocks** — ~19 languages via highlight.js
+- **Syntax-highlighted code blocks** — 68 grammars and over 200 fence
+  labels via highlight.js, each fetched on demand the first time a document
+  uses it (Apex and SOQL included)
 - **Live outline** — jump between headings
 - **Picks up where you left off** — reopen the app and every tab is back at the
   paragraph you were reading, at any window size or zoom, even after a reboot
@@ -82,9 +112,10 @@ If you find this useful, a ⭐ on the repo genuinely helps other people find it.
   files onto the window) conflicts with HTML5 drag events on Windows.
   <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>9</kbd>
   cover most of the need.
-- The Linux `.deb` (0.2.6) predates the layout/performance fixes described in
-  [CHANGELOG.md](CHANGELOG.md) for 0.3.0 — those haven't been rebuilt for
-  Linux yet.
+- The Linux `.deb` (0.2.6) predates everything described in
+  [CHANGELOG.md](CHANGELOG.md) for 0.3.0 and 0.4.0 — the layout and
+  performance work, and the find and reading-position work. None of it has
+  been rebuilt for Linux yet.
 - Not byte-identical to VS Code's preview on obscure GFM edge cases, though
   visually very close — same parser family, same contrast approach.
 
@@ -224,7 +255,7 @@ Subsequent builds are much faster.
 When it finishes, your installer is at:
 
 ```
-src-tauri\target\release\bundle\nsis\MD Viewer_0.3.0_x64-setup.exe
+src-tauri\target\release\bundle\nsis\MD Viewer_0.4.0_x64-setup.exe
 ```
 
 ### Running it without building an installer
@@ -267,10 +298,10 @@ npm test          :: rendering pipeline, no build needed
 npm run test:all  :: the above, plus a boot test against the built bundle
 ```
 
-Covers the rendering pipeline: HTML sanitizing, heading slugs, link
-classification, code fences, callouts, path resolution, and find. Runs in
-Node against jsdom, so it needs no Windows toolchain — useful as a fast check
-before the much slower `tauri:build`.
+75 checks covering the rendering pipeline: HTML sanitizing, heading slugs,
+link classification, code fences, callouts, path resolution, find, and the
+reading-position anchors. Runs in Node against jsdom, so it needs no Windows
+toolchain — useful as a fast check before the much slower `tauri:build`.
 
 `npm run test:boot` (run after `npm run build`) loads the bundled frontend with
 no Tauri globals present and asserts it still boots, styles itself and opens a
@@ -299,13 +330,17 @@ md-viewer/
 │       ├── sanitize.js     # Strips executable HTML from rendered documents
 │       ├── highlight.js    # highlight.js with a curated language set
 │       ├── find.js         # Ctrl+F
+│       ├── anchor.js       # Reading-position search and validation
 │       └── paths.js        # Windows path helpers
 ├── src-tauri/              # Rust backend
 │   ├── src/main.rs         # Single-instance, file reading, launch handshake
 │   ├── tauri.conf.json     # Window, CSP, asset protocol, file associations
 │   ├── capabilities/       # What the frontend is allowed to call
 │   └── icons/              # App icons
-├── tests/render.test.mjs
+├── tests/
+│   ├── render.test.mjs     # The 75-check suite
+│   ├── boot.test.mjs       # Boots the built bundle with no Tauri globals
+│   └── bench.mjs           # Render and find timings
 ├── package.json
 └── vite.config.js
 ```
@@ -315,11 +350,16 @@ md-viewer/
 - **Colors**: two token blocks at the top of `src/style.css`,
   `html[data-theme="dark"]` and `html[data-theme="light"]`. Nothing outside
   those blocks hardcodes a color, so retheming means editing one place.
-- **Reading width**: `.md-body { max-width: 78ch }`. It's in `ch` rather than
-  pixels so the line length stays constant as you zoom.
-- **Syntax highlighting languages**: `src/lib/highlight.js` imports about
-  nineteen grammars by hand. Add one there if you need it — importing all ~190
-  would add roughly 800 KB.
+- **Reading width**: the `--measure` token near the top of `src/style.css`,
+  set per mode under `html[data-width]` — `full` (the default), `wide`
+  (`118ch`) and `reading` (`78ch`), cycled with
+  <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd>. The caps are in `ch` rather
+  than pixels so the line length stays constant as you zoom.
+- **Syntax highlighting languages**: `src/lib/highlight.js` holds a `LOADERS`
+  map of 68 grammars and an `ALIASES` map that routes another 134 fence labels
+  onto them. Add a grammar as a literal `import()` in `LOADERS` — Vite can only
+  split a dynamic import it can see statically, so a computed path bundles
+  everything or nothing.
 - **Icons**: replace `src-tauri/icons/`, or run
   `npx tauri icon path/to/logo.png` to regenerate the set from one image.
 - **File-type icon didn't update after install**: Windows caches these
